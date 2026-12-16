@@ -5,14 +5,10 @@ import {
   Globe2,
   Landmark,
   Plus,
-  RefreshCw,
-  Users,
   Wifi,
-  WifiOff,
 } from 'lucide-react';
-import { ConnectionStatus } from '../network/multiplayerClient';
+import { PeerConnectionStatus } from '../network/peerMultiplayer';
 import { BotPersonality, MapId, TokenIconId } from '../types/game';
-import { RoomSummary } from '../types/multiplayer';
 import { ChibiAvatarSVG } from './ChibiAvatarSVG';
 import {
   PLAYER_COLOR_OPTIONS,
@@ -21,11 +17,9 @@ import {
 } from './TokenIcon';
 
 interface LobbyViewProps {
-  connectionStatus: ConnectionStatus;
-  rooms: RoomSummary[];
+  connectionStatus: PeerConnectionStatus;
   errorMessage: string | null;
   onBack: () => void;
-  onRefreshRooms: () => void;
   onCreateRoom: (params: {
     playerName: string;
     color: string;
@@ -43,10 +37,8 @@ interface LobbyViewProps {
 
 export const LobbyView: React.FC<LobbyViewProps> = ({
   connectionStatus,
-  rooms,
   errorMessage,
   onBack,
-  onRefreshRooms,
   onCreateRoom,
   onJoinRoom,
 }) => {
@@ -58,10 +50,11 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
     useState<BotPersonality>('balanced');
   const [roomCodeInput, setRoomCodeInput] = useState('');
 
-  const isConnected = connectionStatus === 'connected';
+  const isBusy =
+    connectionStatus === 'connecting' || connectionStatus === 'reconnecting';
 
   const handleCreate = () => {
-    if (!isConnected) return;
+    if (isBusy) return;
     onCreateRoom({
       playerName: playerName.trim() || 'Chủ Phòng',
       color: playerColor,
@@ -74,7 +67,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   const handleJoinByCode = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = roomCodeInput.trim().toUpperCase();
-    if (!isConnected || cleaned.length < 4) return;
+    if (isBusy || cleaned.length < 4) return;
     onJoinRoom({
       roomCode: cleaned,
       playerName: playerName.trim() || 'Người chơi',
@@ -84,7 +77,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   };
 
   return (
-    <div className="relative z-10 w-full max-w-4xl px-4 py-4 max-h-[95vh] flex flex-col">
+    <div className="relative z-10 w-full max-w-3xl px-4 py-4 flex flex-col">
       {/* Top Bar */}
       <div className="flex items-center justify-between gap-2 mb-4">
         <button
@@ -96,28 +89,15 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           Quay lại
         </button>
 
-        <div className="game-wood-pill rounded-full px-3.5 py-1.5 flex items-center gap-2 text-xs font-extrabold">
-          {isConnected ? (
-            <>
-              <Wifi className="w-4 h-4 text-emerald-300" aria-hidden="true" />
-              <span className="text-emerald-200">Máy chủ Online</span>
-            </>
-          ) : (
-            <>
-              <WifiOff className="w-4 h-4 text-amber-300 animate-pulse" aria-hidden="true" />
-              <span className="text-amber-200">
-                {connectionStatus === 'connecting' || connectionStatus === 'reconnecting'
-                  ? 'Đang kết nối...'
-                  : 'Chưa kết nối server'}
-              </span>
-            </>
-          )}
+        <div className="game-wood-pill rounded-full px-3.5 py-1.5 flex items-center gap-2 text-xs font-extrabold text-emerald-200">
+          <Wifi className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+          <span>{isBusy ? 'Đang kết nối...' : 'P2P Online'}</span>
         </div>
       </div>
 
-      {/* Main Claymorphic Lobby Card */}
-      <div className="game-clay-card rounded-3xl p-5 overflow-y-auto thin-scroll space-y-4 animate-modal-pop">
-        {/* Player Profile Strip */}
+      {/* Main Claymorphic Lobby Card (Visual-First, Zero Extra Filler) */}
+      <div className="game-clay-card rounded-3xl p-5 space-y-4 animate-modal-pop">
+        {/* Player Profile Strip (Single Clean Row for 6 Colors) */}
         <div className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-3.5 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="md:col-span-5 flex items-center gap-2.5">
             <div
@@ -135,7 +115,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 htmlFor="lobby-name"
                 className="block text-[11px] font-extrabold text-[#6F5643] mb-0.5"
               >
-                Tên hiển thị
+                Tên bạn
               </label>
               <input
                 id="lobby-name"
@@ -148,14 +128,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             </div>
           </div>
 
-          <div className="md:col-span-3 flex items-center gap-1.5 flex-wrap">
+          <div className="md:col-span-3 flex items-center justify-center gap-1.5 flex-nowrap">
             {PLAYER_COLOR_OPTIONS.map((c) => (
               <button
                 key={c.hex}
                 type="button"
                 aria-label={`Chọn màu ${c.label}`}
                 onClick={() => setPlayerColor(c.hex)}
-                className={`w-7 h-7 rounded-full border-2 border-white shadow cursor-pointer transition ${
+                className={`w-6 h-6 rounded-full border-2 border-white shadow cursor-pointer transition shrink-0 ${
                   playerColor === c.hex
                     ? 'ring-2 ring-[#2B1D16] scale-110'
                     : 'opacity-75 hover:opacity-100'
@@ -190,19 +170,13 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
           </div>
         )}
 
-        {!isConnected && (
-          <div className="rounded-2xl bg-amber-100 border-2 border-amber-300 px-3.5 py-2.5 text-xs font-bold text-amber-900">
-            Khởi chạy máy chủ bằng lệnh <code className="px-1.5 py-0.5 rounded bg-amber-200 font-black">npm run server</code> để tạo &amp; vào phòng trực tuyến.
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Left: Create New Room */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Card 1: Tạo Phòng */}
           <div className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-4 flex flex-col justify-between gap-3">
             <div className="space-y-3">
               <h2 className="font-display text-base font-black text-[#2B1D16] flex items-center gap-2">
                 <Plus className="w-4 h-4 text-amber-700" aria-hidden="true" />
-                Tạo Phòng Mới
+                Tạo Phòng
               </h2>
 
               <div className="grid grid-cols-2 gap-2">
@@ -258,7 +232,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
             <button
               type="button"
-              disabled={!isConnected}
+              disabled={isBusy}
               onClick={handleCreate}
               className="game-btn-gold w-full min-h-[46px] py-2.5 rounded-2xl font-display font-black text-sm disabled:opacity-45 cursor-pointer"
             >
@@ -266,84 +240,44 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             </button>
           </div>
 
-          {/* Right: Join Room by Code + Open Rooms List */}
-          <div className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
+          {/* Card 2: Vào Phòng bằng Mã 6 ký tự */}
+          <form
+            onSubmit={handleJoinByCode}
+            className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-4 flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-3">
               <h2 className="font-display text-base font-black text-[#2B1D16] flex items-center gap-2">
-                <Users className="w-4 h-4 text-emerald-700" aria-hidden="true" />
-                Phòng Đang Chờ ({rooms.length})
+                <DoorOpen className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                Vào Phòng
               </h2>
-              <button
-                type="button"
-                onClick={onRefreshRooms}
-                aria-label="Làm mới danh sách phòng"
-                className="w-8 h-8 rounded-xl bg-[#F3E6D0] hover:bg-[#E8D4B2] text-[#4A3425] flex items-center justify-center cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+
+              <div>
+                <label
+                  htmlFor="join-room-code"
+                  className="block text-[11px] font-extrabold text-[#6F5643] mb-1"
+                >
+                  Mã phòng (6 ký tự)
+                </label>
+                <input
+                  id="join-room-code"
+                  type="text"
+                  maxLength={6}
+                  placeholder="VD: AB12CD"
+                  value={roomCodeInput}
+                  onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+                  className="w-full h-12 px-3 rounded-xl bg-[#FFF8EB] border-2 border-[#D4B078] font-display font-black text-lg text-center tracking-[0.25em] uppercase text-[#2B1D16] focus:outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
 
-            <form onSubmit={handleJoinByCode} className="flex gap-2">
-              <input
-                type="text"
-                maxLength={6}
-                placeholder="Nhập mã phòng..."
-                value={roomCodeInput}
-                onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-                className="flex-1 h-10 px-3 rounded-xl bg-[#FFF8EB] border-2 border-[#D4B078] font-display font-black text-sm tracking-widest uppercase text-[#2B1D16] focus:outline-none focus:border-emerald-500"
-              />
-              <button
-                type="submit"
-                disabled={!isConnected || roomCodeInput.trim().length < 4}
-                className="game-btn-emerald px-4 rounded-xl font-display font-black text-xs disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
-              >
-                <DoorOpen className="w-4 h-4" aria-hidden="true" />
-                Vào
-              </button>
-            </form>
-
-            <div className="space-y-1.5 max-h-36 overflow-y-auto thin-scroll pr-1">
-              {rooms.length === 0 ? (
-                <div className="text-center py-5 text-xs font-bold text-[#8C7055]">
-                  Chưa có phòng nào — hãy tạo phòng mới!
-                </div>
-              ) : (
-                rooms.map((r) => (
-                  <div
-                    key={r.roomCode}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-[#F8EFE0] border border-[#E2CCA8]"
-                  >
-                    <div>
-                      <div className="font-display font-black text-xs text-[#2B1D16] flex items-center gap-1.5">
-                        <span className="px-1.5 py-0.5 rounded bg-amber-300 text-[#3B1D06] text-[10px]">
-                          {r.roomCode}
-                        </span>
-                        <span>{r.hostName}</span>
-                      </div>
-                      <div className="text-[11px] font-bold text-[#6F5643]">
-                        {r.mapId === 'vn' ? 'Việt Nam' : 'Thế Giới'} · {r.seatCount}/{r.maxSeats} ghế
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!isConnected || r.seatCount >= r.maxSeats}
-                      onClick={() =>
-                        onJoinRoom({
-                          roomCode: r.roomCode,
-                          playerName: playerName.trim() || 'Người chơi',
-                          color: playerColor,
-                          icon: playerIcon,
-                        })
-                      }
-                      className="game-btn-emerald px-3 py-1.5 rounded-xl font-display font-black text-xs disabled:opacity-40 cursor-pointer"
-                    >
-                      Vào
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+            <button
+              type="submit"
+              disabled={isBusy || roomCodeInput.trim().length < 4}
+              className="game-btn-emerald w-full min-h-[46px] py-2.5 rounded-2xl font-display font-black text-sm disabled:opacity-40 cursor-pointer"
+            >
+              {isBusy ? 'Đang vào...' : 'Vào Phòng'}
+            </button>
+          </form>
         </div>
       </div>
     </div>

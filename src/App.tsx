@@ -53,11 +53,9 @@ import {
 } from './engine/rules';
 import { sound } from './engine/sound';
 import {
-  ConnectionStatus,
-  loadStoredOnlineSession,
-  MultiplayerClient,
-  saveStoredOnlineSession,
-} from './network/multiplayerClient';
+  PeerConnectionStatus,
+  PeerMultiplayerManager,
+} from './network/peerMultiplayer';
 import {
   BotPersonality,
   CashPopup,
@@ -71,7 +69,7 @@ import {
   TokenIconId,
   TradeOffer,
 } from './types/game';
-import { RoomSnapshot, RoomSummary } from './types/multiplayer';
+import { RoomSnapshot } from './types/multiplayer';
 
 const HUMAN_ID = 'player-human';
 const BOT_NAMES = ['Bot Minh', 'Bot Lan', 'Bot Khôi'];
@@ -386,14 +384,13 @@ export default function App() {
   const [showTradeModal, setShowTradeModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
 
-  // Authoritative Online Multiplayer state (completely isolated from offline Bot mode)
+  // Zero-Server PeerJS Host-Authoritative Online Multiplayer state
   const [onlineStatus, setOnlineStatus] =
-    useState<ConnectionStatus>('disconnected');
-  const [onlineRooms, setOnlineRooms] = useState<RoomSummary[]>([]);
+    useState<PeerConnectionStatus>('idle');
   const [activeRoom, setActiveRoom] = useState<RoomSnapshot | null>(null);
   const [onlinePlayerId, setOnlinePlayerId] = useState<string | null>(null);
   const [onlineError, setOnlineError] = useState<string | null>(null);
-  const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const peerMgrRef = useRef<PeerMultiplayerManager | null>(null);
   const prevOnlineStateRef = useRef<GameState | null>(null);
 
   const stateRef = useRef<GameState | null>(null);
@@ -446,18 +443,19 @@ export default function App() {
     setSoundEnabled(next);
   };
 
-  const ensureMultiplayerClient = useCallback(() => {
-    if (mpClientRef.current) return mpClientRef.current;
-    const client = new MultiplayerClient({
+  const ensurePeerManager = useCallback(() => {
+    if (peerMgrRef.current) return peerMgrRef.current;
+    const mgr = new PeerMultiplayerManager({
       onStatusChange: (st) => setOnlineStatus(st),
-      onRoomList: (list) => setOnlineRooms(list),
-      onSessionJoined: (room, sess) => {
-        setOnlineError(null);
-        setActiveRoom(room);
-        setOnlinePlayerId(sess.playerId);
-      },
-      onRoomState: (room) => {
-        setOnlineError(null);
+      onRoomChange: (room, playerId) => {
+        if (!room) {
+          prevOnlineStateRef.current = null;
+          setActiveRoom(null);
+          setOnlinePlayerId(null);
+          setShowManageModal(false);
+          setShowTradeModal(false);
+          return;
+        }
         const prevOnline = prevOnlineStateRef.current;
         const nextOnline = room.gameState;
         if (prevOnline && nextOnline) {
@@ -486,15 +484,9 @@ export default function App() {
         }
         prevOnlineStateRef.current = nextOnline;
         setActiveRoom(room);
+        setOnlinePlayerId(playerId);
       },
-      onRoomLeft: () => {
-        prevOnlineStateRef.current = null;
-        setActiveRoom(null);
-        setOnlinePlayerId(null);
-        setShowManageModal(false);
-        setShowTradeModal(false);
-      },
-      onRejected: (_code, message) => {
+      onError: (message) => {
         setOnlineError(message);
         window.setTimeout(() => setOnlineError(null), 3500);
       },
@@ -505,36 +497,24 @@ export default function App() {
         }
       },
     });
-    mpClientRef.current = client;
-    return client;
+    peerMgrRef.current = mgr;
+    return mgr;
   }, [pushCashPopup, triggerCameraPulse]);
 
-  // Auto-reconnect seamlessly if browser refreshed mid-online match
+  // Auto-reconnect seamlessly via sessionStorage if Host or Guest refreshed mid-room
   useEffect(() => {
-    const stored = loadStoredOnlineSession();
-    if (stored) {
-      const client = ensureMultiplayerClient();
-      client.connect(stored);
-    }
+    const mgr = ensurePeerManager();
+    mgr.restoreStoredSession();
     return () => {
-      mpClientRef.current?.disconnect();
-      mpClientRef.current = null;
+      peerMgrRef.current?.cleanup(false);
+      peerMgrRef.current = null;
     };
-  }, [ensureMultiplayerClient]);
-
-  const handleEnterLobby = useCallback(() => {
-    setOnlineError(null);
-    const client = ensureMultiplayerClient();
-    client.connect(loadStoredOnlineSession());
-  }, [ensureMultiplayerClient]);
+  }, [ensurePeerManager]);
 
   const handleExitLobby = useCallback(() => {
-    mpClientRef.current?.disconnect();
-    mpClientRef.current = null;
-    saveStoredOnlineSession(null);
+    peerMgrRef.current?.cleanup(true);
     setActiveRoom(null);
     setOnlinePlayerId(null);
-    setOnlineRooms([]);
     setOnlineError(null);
   }, []);
 
@@ -2309,13 +2289,10 @@ export default function App() {
       <StartFlow
         onStartGame={handleStartGame}
         onlineConnectionStatus={onlineStatus}
-        onlineRooms={onlineRooms}
         activeRoom={activeRoom}
         onlinePlayerId={onlinePlayerId}
         onlineError={onlineError}
-        onEnterLobby={handleEnterLobby}
         onExitLobby={handleExitLobby}
-        onRefreshRooms={() => mpClientRef.current?.send({ type: 'list_rooms' })}
         onCreateRoom={(params: {
           playerName: string;
           color: string;
@@ -2324,7 +2301,7 @@ export default function App() {
           botPersonality: BotPersonality;
         }) => {
           setOnlineError(null);
-          mpClientRef.current?.send({ type: 'create_room', ...params });
+          ensurePeerManager().createRoom(params);
         }}
         onJoinRoom={(params: {
           roomCode: string;
@@ -2333,25 +2310,25 @@ export default function App() {
           icon: TokenIconId;
         }) => {
           setOnlineError(null);
-          mpClientRef.current?.send({ type: 'join_room', ...params });
+          ensurePeerManager().joinRoom(params);
         }}
         onLeaveRoom={() => {
-          mpClientRef.current?.send({ type: 'leave_room' });
+          peerMgrRef.current?.leaveRoom();
         }}
         onToggleReady={() => {
-          mpClientRef.current?.send({ type: 'toggle_ready' });
+          peerMgrRef.current?.toggleReady();
         }}
         onAddBot={() => {
-          mpClientRef.current?.send({ type: 'add_bot' });
+          peerMgrRef.current?.addBot();
         }}
         onRemoveBot={(botId) => {
-          mpClientRef.current?.send({ type: 'remove_bot', playerId: botId });
+          peerMgrRef.current?.removeBot(botId);
         }}
         onUpdateRoomConfig={(patch) => {
-          mpClientRef.current?.send({ type: 'update_room_config', ...patch });
+          peerMgrRef.current?.updateConfig(patch);
         }}
         onStartOnlineMatch={() => {
-          mpClientRef.current?.send({ type: 'start_match' });
+          peerMgrRef.current?.startMatch();
         }}
       />
     );
@@ -2390,8 +2367,7 @@ export default function App() {
 
   const handleExitMatch = () => {
     if (isOnlineMatch) {
-      mpClientRef.current?.send({ type: 'leave_room' });
-      saveStoredOnlineSession(null);
+      peerMgrRef.current?.leaveRoom();
       setActiveRoom(null);
       setOnlinePlayerId(null);
       setShowManageModal(false);
@@ -2423,22 +2399,22 @@ export default function App() {
         onExitToHome={handleExitMatch}
         onRollDice={() =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'roll_dice' })
+            ? peerMgrRef.current?.sendIntent({ type: 'roll_dice' })
             : handleRollDice()
         }
         onPayJailFine={() =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'pay_jail_fine' })
+            ? peerMgrRef.current?.sendIntent({ type: 'pay_jail_fine' })
             : handlePayJailFine()
         }
         onUseJailCard={() =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'use_jail_card' })
+            ? peerMgrRef.current?.sendIntent({ type: 'use_jail_card' })
             : handleUseJailCard()
         }
         onEndTurn={() =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'end_turn' })
+            ? peerMgrRef.current?.sendIntent({ type: 'end_turn' })
             : handleEndTurn()
         }
         onOpenDebtModal={() => setShowManageModal(true)}
@@ -2447,17 +2423,17 @@ export default function App() {
         onSelectTile={(id) => setInspectedTileId(id)}
         onSelectTravelTile={(tileId) =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'select_travel', tileId })
+            ? peerMgrRef.current?.sendIntent({ type: 'select_travel', tileId })
             : flyPlayerToTile(HUMAN_ID, tileId)
         }
         onSelectWorldCupTile={(tileId) =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'select_worldcup', tileId })
+            ? peerMgrRef.current?.sendIntent({ type: 'select_worldcup', tileId })
             : handleSelectWorldCupTile(tileId)
         }
         onSelectBoostTile={(tileId) =>
           isOnlineMatch
-            ? mpClientRef.current?.sendIntent({ type: 'select_boost', tileId })
+            ? peerMgrRef.current?.sendIntent({ type: 'select_boost', tileId })
             : handleSelectBoostTile(tileId)
         }
       />
@@ -2476,7 +2452,7 @@ export default function App() {
             player={human}
             onBuy={(housesToBuild) =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({
+                ? peerMgrRef.current?.sendIntent({
                     type: 'buy_property',
                     housesToBuild,
                   })
@@ -2484,7 +2460,7 @@ export default function App() {
             }
             onSkip={() =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({ type: 'skip_buy' })
+                ? peerMgrRef.current?.sendIntent({ type: 'skip_buy' })
                 : handleHumanSkipBuy()
             }
           />
@@ -2505,7 +2481,7 @@ export default function App() {
             player={human}
             onUpgrade={(targetHouses) =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({
+                ? peerMgrRef.current?.sendIntent({
                     type: 'upgrade_property',
                     targetHouses,
                   })
@@ -2513,7 +2489,7 @@ export default function App() {
             }
             onSkip={() =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({ type: 'skip_upgrade' })
+                ? peerMgrRef.current?.sendIntent({ type: 'skip_upgrade' })
                 : handleHumanSkipUpgrade()
             }
           />
@@ -2543,12 +2519,12 @@ export default function App() {
             buyer={human}
             onBuyout={() =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({ type: 'buyout' })
+                ? peerMgrRef.current?.sendIntent({ type: 'buyout' })
                 : handleHumanBuyout()
             }
             onSkip={() =>
               isOnlineMatch
-                ? mpClientRef.current?.sendIntent({ type: 'skip_buyout' })
+                ? peerMgrRef.current?.sendIntent({ type: 'skip_buyout' })
                 : handleHumanSkipBuyout()
             }
           />
@@ -2567,7 +2543,7 @@ export default function App() {
             onConfirm={() => {
               if (isOnlineMatch) {
                 if (effectiveGameState.activeCard?.playerId === effectiveMyId) {
-                  mpClientRef.current?.sendIntent({ type: 'confirm_card' });
+                  peerMgrRef.current?.sendIntent({ type: 'confirm_card' });
                 }
               } else {
                 handleConfirmCard();
@@ -2584,12 +2560,12 @@ export default function App() {
           debt={effectiveGameState.debt}
           onSellProperty={(tileId) =>
             isOnlineMatch
-              ? mpClientRef.current?.sendIntent({ type: 'sell_property', tileId })
+              ? peerMgrRef.current?.sendIntent({ type: 'sell_property', tileId })
               : handleSellProperty(tileId)
           }
           onResolveDebt={() => {
             if (isOnlineMatch) {
-              mpClientRef.current?.sendIntent({ type: 'resolve_debt' });
+              peerMgrRef.current?.sendIntent({ type: 'resolve_debt' });
               setShowManageModal(false);
             } else {
               handleResolveDebt();
@@ -2597,7 +2573,7 @@ export default function App() {
           }}
           onDeclareBankrupt={() => {
             if (isOnlineMatch) {
-              mpClientRef.current?.sendIntent({ type: 'declare_bankrupt' });
+              peerMgrRef.current?.sendIntent({ type: 'declare_bankrupt' });
               setShowManageModal(false);
             } else {
               handleDeclareBankrupt();
@@ -2615,7 +2591,7 @@ export default function App() {
           properties={effectiveGameState.properties}
           onSubmitTrade={(offer) => {
             if (isOnlineMatch) {
-              mpClientRef.current?.sendIntent({ type: 'propose_trade', offer });
+              peerMgrRef.current?.sendIntent({ type: 'propose_trade', offer });
               return { accepted: true, reason: 'Đã gửi đề nghị...' };
             }
             return handleSubmitTrade(offer);
@@ -2639,7 +2615,7 @@ export default function App() {
           turnNumber={effectiveGameState.turnNumber}
           onPlayAgain={() => {
             if (isOnlineMatch) {
-              mpClientRef.current?.send({ type: 'rematch' });
+              peerMgrRef.current?.rematch();
             } else if (setupConfig) {
               handleStartGame(setupConfig);
             }

@@ -20,7 +20,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { COLOR_GROUP_META, COLOR_GROUP_ORDER, MAPS } from '../data/maps';
-import { ConnectionStatus } from '../network/multiplayerClient';
+import { PeerConnectionStatus } from '../network/peerMultiplayer';
 import {
   calculateNetWorth,
   formatMoney,
@@ -56,7 +56,7 @@ interface GameBoardViewProps {
   canTrade: boolean;
   onlineInfo?: {
     roomCode: string;
-    connectionStatus: ConnectionStatus;
+    connectionStatus: PeerConnectionStatus;
     disconnectedPlayerIds: string[];
   } | null;
   onToggleSpeed: () => void;

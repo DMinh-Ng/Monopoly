@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ConnectionStatus } from '../network/multiplayerClient';
+import { PeerConnectionStatus } from '../network/peerMultiplayer';
 import { BotPersonality, GameSetupConfig, MapId, TokenIconId } from '../types/game';
-import { RoomSnapshot, RoomSummary } from '../types/multiplayer';
+import { RoomSnapshot } from '../types/multiplayer';
 import { Background3DCanvas } from './board3d/Background3DCanvas';
 import { LandingView } from './LandingView';
 import { LobbyView } from './LobbyView';
@@ -11,14 +11,11 @@ import { WaitingRoomView } from './WaitingRoomView';
 
 interface StartFlowProps {
   onStartGame: (config: GameSetupConfig) => void;
-  onlineConnectionStatus: ConnectionStatus;
-  onlineRooms: RoomSummary[];
+  onlineConnectionStatus: PeerConnectionStatus;
   activeRoom: RoomSnapshot | null;
   onlinePlayerId: string | null;
   onlineError: string | null;
-  onEnterLobby: () => void;
   onExitLobby: () => void;
-  onRefreshRooms: () => void;
   onCreateRoom: (params: {
     playerName: string;
     color: string;
@@ -48,13 +45,10 @@ type Step = 'home' | 'map' | 'setup' | 'lobby';
 export const StartFlow: React.FC<StartFlowProps> = ({
   onStartGame,
   onlineConnectionStatus,
-  onlineRooms,
   activeRoom,
   onlinePlayerId,
   onlineError,
-  onEnterLobby,
   onExitLobby,
-  onRefreshRooms,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -92,23 +86,18 @@ export const StartFlow: React.FC<StartFlowProps> = ({
       ) : step === 'lobby' ? (
         <LobbyView
           connectionStatus={onlineConnectionStatus}
-          rooms={onlineRooms}
           errorMessage={onlineError}
           onBack={() => {
             onExitLobby();
             setStep('home');
           }}
-          onRefreshRooms={onRefreshRooms}
           onCreateRoom={onCreateRoom}
           onJoinRoom={onJoinRoom}
         />
       ) : step === 'home' ? (
         <LandingView
           onPlayWithBot={() => setStep('map')}
-          onPlayOnline={() => {
-            onEnterLobby();
-            setStep('lobby');
-          }}
+          onPlayOnline={() => setStep('lobby')}
         />
       ) : step === 'map' ? (
         <MapSelectView
