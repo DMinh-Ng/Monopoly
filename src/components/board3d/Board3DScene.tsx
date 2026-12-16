@@ -3,6 +3,13 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import { GameState } from '../../types/game';
+import {
+  CAMERA_FOV,
+  CAMERA_MIN_DISTANCE,
+  computeResponsiveCameraDistance,
+  ISO_DIR_Y,
+  ISO_DIR_Z,
+} from './boardLayout';
 import { BoardMesh } from './BoardMesh';
 import { CashStacks3D } from './CashStacks3D';
 import { Character3D } from './Character3D';
@@ -25,12 +32,9 @@ interface Board3DSceneProps {
   onSelectTile: (tileId: number) => void;
 }
 
-// Base Desktop Isometric Framing — automatically scales out on portrait mobile/tablet
-// so all 32 tiles + 4 corners remain completely visible without free orbit.
-const BASE_CAM_Y = 16.5;
-const BASE_CAM_Z = 16.6;
+const BOARD_ORIGIN = new THREE.Vector3(0, 0, 0);
 
-const FixedCameraRig: React.FC<{
+const ResponsiveCamera: React.FC<{
   pulse: CameraPulseEvent | null;
   reducedMotion: boolean;
 }> = ({ pulse, reducedMotion }) => {
@@ -40,21 +44,18 @@ const FixedCameraRig: React.FC<{
     t: 1,
   });
 
-  const { targetPos, targetLookAt } = useMemo(() => {
-    const aspect = size.width / Math.max(size.height, 1);
-    const scale =
-      aspect < 1.18 ? Math.min(2.38, 1.18 / Math.max(aspect, 0.44)) : 1;
-    const isPortrait = aspect < 0.85;
-    return {
-      targetPos: new THREE.Vector3(0, BASE_CAM_Y * scale, BASE_CAM_Z * scale),
-      targetLookAt: new THREE.Vector3(0, -0.05, isPortrait ? 0.15 : 0.92),
-    };
-  }, [size.width, size.height]);
+  const targetPos = useMemo(() => {
+    const fov =
+      camera instanceof THREE.PerspectiveCamera ? camera.fov : CAMERA_FOV;
+    const distance = computeResponsiveCameraDistance(size.width, size.height, fov);
+    return new THREE.Vector3(0, distance * ISO_DIR_Y, distance * ISO_DIR_Z);
+  }, [camera, size.width, size.height]);
 
   useEffect(() => {
     camera.position.copy(targetPos);
-    camera.lookAt(targetLookAt);
-  }, [camera, targetPos, targetLookAt]);
+    camera.lookAt(BOARD_ORIGIN);
+    camera.updateProjectionMatrix();
+  }, [camera, targetPos]);
 
   useEffect(() => {
     if (pulse && !reducedMotion) {
@@ -83,14 +84,14 @@ const FixedCameraRig: React.FC<{
         const zoom = Math.sin(p.t * Math.PI) * 0.95;
         camera.position.set(
           targetPos.x,
-          targetPos.y - zoom * 0.65,
-          targetPos.z - zoom * 0.65,
+          targetPos.y - zoom * ISO_DIR_Y,
+          targetPos.z - zoom * ISO_DIR_Z,
         );
       }
-      camera.lookAt(targetLookAt);
+      camera.lookAt(BOARD_ORIGIN);
     } else {
       camera.position.lerp(targetPos, Math.min(1, delta * 10));
-      camera.lookAt(targetLookAt);
+      camera.lookAt(BOARD_ORIGIN);
     }
   });
 
@@ -136,7 +137,16 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
       <Canvas
         shadows
         dpr={[1, 2]}
-        camera={{ position: [0, BASE_CAM_Y, BASE_CAM_Z], fov: 37, near: 0.1, far: 140 }}
+        camera={{
+          position: [
+            0,
+            CAMERA_MIN_DISTANCE * ISO_DIR_Y,
+            CAMERA_MIN_DISTANCE * ISO_DIR_Z,
+          ],
+          fov: CAMERA_FOV,
+          near: 0.1,
+          far: 160,
+        }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -269,7 +279,7 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
           )}
         </Suspense>
 
-        <FixedCameraRig pulse={cameraPulse} reducedMotion={reducedMotion} />
+        <ResponsiveCamera pulse={cameraPulse} reducedMotion={reducedMotion} />
       </Canvas>
     </div>
   );
