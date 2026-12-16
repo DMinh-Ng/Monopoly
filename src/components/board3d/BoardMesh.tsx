@@ -38,8 +38,8 @@ interface BoardMeshProps {
   onSelectTile?: (tileId: number) => void;
 }
 
-/** Procedural ornate ivory & gold filigree center court texture (disposed on unmount) */
-function createCenterCourtTexture(): THREE.CanvasTexture {
+/** Procedural ornate center court texture: coastal blue sea for Vietnam map (matching 2game.vn 360mobi), warm ivory for World map */
+function createCenterCourtTexture(mapId: MapId): THREE.CanvasTexture {
   const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -47,7 +47,7 @@ function createCenterCourtTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
-    // Warm cream ivory marble base
+    const isVn = mapId === 'vn';
     const grad = ctx.createRadialGradient(
       size / 2,
       size / 2,
@@ -56,18 +56,43 @@ function createCenterCourtTexture(): THREE.CanvasTexture {
       size / 2,
       size * 0.68,
     );
-    grad.addColorStop(0, '#FCF8EF');
-    grad.addColorStop(0.68, '#F4EBDC');
-    grad.addColorStop(1, '#E6D7BE');
+    if (isVn) {
+      grad.addColorStop(0, '#D4F1FC');
+      grad.addColorStop(0.62, '#A3DCF5');
+      grad.addColorStop(1, '#72C2EA');
+    } else {
+      grad.addColorStop(0, '#FCF8EF');
+      grad.addColorStop(0.68, '#F4EBDC');
+      grad.addColorStop(1, '#E6D7BE');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
+    // Subtle sea ripples on Vietnam map
+    if (isVn) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.lineWidth = 4;
+      for (const [wx, wy, ww] of [
+        [210, 260, 90],
+        [720, 240, 100],
+        [180, 740, 110],
+        [710, 770, 95],
+        [450, 180, 120],
+        [460, 840, 120],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(wx, wy);
+        ctx.quadraticCurveTo(wx + ww / 2, wy - 14, wx + ww, wy);
+        ctx.stroke();
+      }
+    }
+
     // Subtle double gold border frame
-    ctx.strokeStyle = 'rgba(202, 152, 62, 0.55)';
+    ctx.strokeStyle = isVn ? 'rgba(255, 248, 220, 0.65)' : 'rgba(202, 152, 62, 0.55)';
     ctx.lineWidth = 6;
     ctx.strokeRect(36, 36, size - 72, size - 72);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(202, 152, 62, 0.35)';
+    ctx.strokeStyle = isVn ? 'rgba(255, 248, 220, 0.4)' : 'rgba(202, 152, 62, 0.35)';
     ctx.strokeRect(52, 52, size - 104, size - 104);
 
     // Ornate corner flourishes (matching classic 360mobi board court!)
@@ -81,7 +106,7 @@ function createCenterCourtTexture(): THREE.CanvasTexture {
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(rot);
-      ctx.strokeStyle = 'rgba(196, 146, 56, 0.5)';
+      ctx.strokeStyle = isVn ? 'rgba(255, 248, 220, 0.55)' : 'rgba(196, 146, 56, 0.5)';
       ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.arc(0, 0, 74, 0, Math.PI / 2);
@@ -89,7 +114,7 @@ function createCenterCourtTexture(): THREE.CanvasTexture {
       ctx.beginPath();
       ctx.arc(0, 0, 52, 0, Math.PI / 2);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(212, 165, 76, 0.45)';
+      ctx.fillStyle = isVn ? 'rgba(254, 240, 138, 0.6)' : 'rgba(212, 165, 76, 0.45)';
       ctx.beginPath();
       ctx.arc(24, 24, 9, 0, Math.PI * 2);
       ctx.fill();
@@ -97,7 +122,7 @@ function createCenterCourtTexture(): THREE.CanvasTexture {
     }
 
     // Center subtle medallion compass ring
-    ctx.strokeStyle = 'rgba(194, 150, 78, 0.32)';
+    ctx.strokeStyle = isVn ? 'rgba(255, 255, 255, 0.45)' : 'rgba(194, 150, 78, 0.32)';
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.arc(size / 2, size / 2, 265, 0, Math.PI * 2);
@@ -530,6 +555,7 @@ const Tile3D: React.FC<Tile3DProps> = ({
         <Building3D
           houses={houses}
           tileName={tile.name}
+          ownerColor={owner?.color}
           stripZ={buildingZ}
           baseY={TILE_TOP_Y}
         />
@@ -588,29 +614,29 @@ const Tile3D: React.FC<Tile3DProps> = ({
             <Text
               position={[0, 0, -0.02]}
               rotation={[-Math.PI / 2, 0, 0]}
-              fontSize={0.172}
+              fontSize={0.192}
               fontWeight={900}
               color="#FFFFFF"
-              outlineWidth={0.018}
-              outlineColor="#2B1D16"
+              outlineWidth={0.02}
+              outlineColor="#1E140E"
               anchorX="center"
               anchorY="middle"
-              maxWidth={blockW - 0.12}
-              lineHeight={1.06}
+              maxWidth={blockW - 0.1}
+              lineHeight={1.04}
               textAlign="center"
             >
               {tile.shortName.toUpperCase()}
             </Text>
             <Text
-              position={[0, 0, 0.37]}
+              position={[0, 0, 0.38]}
               rotation={[-Math.PI / 2, 0, 0]}
-              fontSize={isLandmark || rentMultiplier > 1 ? 0.135 : 0.152}
+              fontSize={isLandmark || rentMultiplier > 1 ? 0.148 : 0.165}
               fontWeight={900}
               color={
                 rentMultiplier > 1 || isLandmark ? '#FEF08A' : '#FFFDF7'
               }
-              outlineWidth={0.015}
-              outlineColor="#2B1D16"
+              outlineWidth={0.017}
+              outlineColor="#1E140E"
               anchorX="center"
               anchorY="middle"
             >
@@ -710,7 +736,7 @@ export const BoardMesh: React.FC<BoardMeshProps> = ({
   onSelectTile,
 }) => {
   const halfBase = BOARD_BASE_SIZE / 2;
-  const courtTexture = useMemo(() => createCenterCourtTexture(), []);
+  const courtTexture = useMemo(() => createCenterCourtTexture(mapId), [mapId]);
 
   useEffect(() => {
     return () => {
@@ -777,15 +803,36 @@ export const BoardMesh: React.FC<BoardMeshProps> = ({
       <MiniStreetLamp position={[halfBase - 0.08, 0.06, 0]} />
       <MiniStreetLamp position={[-(halfBase - 0.08), 0.06, 0]} />
 
-      {/* WARM IVORY PARCHMENT RECESSED CENTER COURT (matching Reference Image 2!) */}
+      {/* Recessed Center Court (Coastal Blue Sea on Vietnam map, Warm Ivory on World map) */}
       <mesh position={[0, 0.04, 0]} receiveShadow>
         <boxGeometry args={[8.32, 0.05, 8.32]} />
         <meshStandardMaterial
           map={courtTexture}
-          roughness={0.62}
-          metalness={0.04}
+          roughness={mapId === 'vn' ? 0.35 : 0.62}
+          metalness={mapId === 'vn' ? 0.08 : 0.04}
         />
       </mesh>
+
+      {/* Miniature Sailboats floating on Vietnam map's coastal sea court (matching 2game.vn) */}
+      {mapId === 'vn' && (
+        <group>
+          {[
+            [-2.4, 2.3, 0.5],
+            [2.5, -2.1, -0.8],
+          ].map(([bx, bz, rot], idx) => (
+            <group key={idx} position={[bx, 0.09, bz]} rotation={[0, rot, 0]}>
+              <mesh castShadow>
+                <boxGeometry args={[0.38, 0.09, 0.16]} />
+                <meshStandardMaterial color="#B45309" roughness={0.6} />
+              </mesh>
+              <mesh position={[0.02, 0.24, 0]} castShadow>
+                <coneGeometry args={[0.14, 0.34, 3]} />
+                <meshStandardMaterial color={idx === 0 ? '#FFFDF7' : '#FDE047'} roughness={0.4} />
+              </mesh>
+            </group>
+          ))}
+        </group>
+      )}
 
       {/* Warm Gold Inner Court Trim Molding */}
       <mesh position={[0, 0.075, 4.14]}>

@@ -28,8 +28,8 @@ interface Board3DSceneProps {
 const DESKTOP_CAM = { pos: new THREE.Vector3(0, 8.6, 9.0), fov: 36 };
 const COMPACT_CAM = { pos: new THREE.Vector3(0, 12.5, 13.0), fov: 38 };
 const CAM_LOOKAT = new THREE.Vector3(0, -0.1, 0);
-// Scales the 12.36-unit tabletop diorama so the board fills ~85% viewport height at [0, 8.6, 9.0]
-const WORLD_SCALE = 0.47;
+// Larger world scale so the 32-tile diamond board fills ~85–90% viewport & every tile/house/landmark pops clearly
+const WORLD_SCALE = 0.54;
 
 const ResponsiveCamera: React.FC<{
   pulse: CameraPulseEvent | null;
@@ -204,11 +204,11 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
 
         {/* Soft Natural Ground Contact Shadows */}
         <ContactShadows
-          position={[0, -0.24, 0]}
+          position={[0, -0.28, 0]}
           opacity={0.44}
-          scale={14}
+          scale={16}
           blur={2.2}
-          far={3.5}
+          far={4}
           color="#4A321C"
         />
 
