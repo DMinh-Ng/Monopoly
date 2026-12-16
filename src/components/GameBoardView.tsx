@@ -117,33 +117,33 @@ const CornerPlayerCard: React.FC<{
 
   return (
     <div
-      className={`pointer-events-auto relative w-[166px] sm:w-[228px] rounded-2xl p-1.5 sm:p-2 transition-all duration-200 ${
+      className={`pointer-events-auto relative w-[calc(50vw-12px)] max-w-[184px] sm:w-[244px] sm:max-w-none rounded-2xl p-1.5 sm:p-2 transition-all duration-200 ${
         player.bankrupt
           ? 'game-hud-plate opacity-50 grayscale'
           : isCurrentTurn
-            ? 'game-hud-plate-active scale-[1.02]'
+            ? 'game-hud-plate-active sm:scale-[1.02]'
             : 'game-hud-plate'
       }`}
     >
       {/* Short Bot Speech Bubble */}
       {bubble && (
         <div
-          className={`pointer-events-none absolute left-2 right-2 z-40 flex justify-center ${
-            isBottomCorner ? '-top-9' : '-bottom-9'
+          className={`pointer-events-none absolute left-1 right-1 z-40 flex justify-center ${
+            isBottomCorner ? '-top-8 sm:-top-9' : '-bottom-8 sm:-bottom-9'
           }`}
         >
-          <div className="px-3 py-1 rounded-xl bg-[#FFF9EE] border-2 border-[#D4B078] text-[11px] font-extrabold text-[#2B1D16] shadow-lg whitespace-nowrap animate-modal-pop">
+          <div className="px-2.5 py-1 rounded-xl bg-[#FFF9EE] border-2 border-[#D4B078] text-[10px] sm:text-[11px] font-extrabold text-[#2B1D16] shadow-lg whitespace-nowrap animate-modal-pop">
             {bubble.text}
           </div>
         </div>
       )}
 
       {/* Floating Cash Delta Popups */}
-      <div className="pointer-events-none absolute -top-4 right-3 z-30 flex flex-col items-end">
+      <div className="pointer-events-none absolute -top-4 right-2 z-30 flex flex-col items-end">
         {playerPopups.map((p) => (
           <span
             key={p.id}
-            className={`animate-float-cash font-display text-sm font-black px-2.5 py-0.5 rounded-full shadow-lg border-2 ${
+            className={`animate-float-cash font-num text-xs sm:text-sm font-black px-2 py-0.5 rounded-full shadow-lg border-2 ${
               p.amount >= 0
                 ? 'bg-emerald-500 text-white border-emerald-200'
                 : 'bg-rose-500 text-white border-rose-200'
@@ -154,16 +154,16 @@ const CornerPlayerCard: React.FC<{
         ))}
       </div>
 
-      {/* Main Commercial Game Plaque Row */}
+      {/* Main Commercial 360mobi Game Plaque Row */}
       <div
-        className={`flex items-center gap-2 ${
+        className={`flex items-center gap-1.5 sm:gap-2.5 ${
           isRightCorner ? 'flex-row-reverse text-right' : 'flex-row text-left'
         }`}
       >
-        {/* Framed Chibi Portrait Medallion + Seat Number Orb */}
+        {/* Framed Chibi Portrait Medallion + Signature Glossy Seat Orb */}
         <div className="relative shrink-0">
           <div
-            className="w-12 h-12 rounded-xl overflow-hidden border-[2.5px] shadow-md flex items-center justify-center bg-[#FFF8EB]"
+            className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden border-[2.5px] shadow-md flex items-center justify-center bg-[#FFF8EB]"
             style={{
               borderColor: isCurrentTurn ? '#FDE047' : player.color,
             }}
@@ -171,38 +171,38 @@ const CornerPlayerCard: React.FC<{
             <ChibiAvatarSVG
               icon={player.icon}
               color={player.color}
-              className="w-11 h-11"
+              className="w-9 h-9 sm:w-11 sm:h-11"
             />
           </div>
-          {/* Signature Glossy Numbered Seat Orb (1, 2, 3, 4) */}
+
           <div
-            className={`absolute -bottom-1.5 ${
+            className={`font-num absolute -bottom-1.5 ${
               isRightCorner ? '-left-1.5' : '-right-1.5'
-            } w-6 h-6 rounded-full flex items-center justify-center font-display text-xs font-black text-white border-2 border-[#FFF8EB] shadow-md`}
+            } w-5 h-5 sm:w-6 sm:h-6 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black text-white border-2 border-[#FFF8EB] shadow-md`}
             style={{
-              background: `linear-gradient(180deg, ${player.color} 0%, #1e1b18 165%)`,
+              background: `radial-gradient(circle at 35% 25%, ${player.color} 0%, #1c1410 155%)`,
             }}
           >
             {seatNumber}
           </div>
         </div>
 
-        {/* Name Banner + Cash / Total Assets */}
+        {/* Nameplate Banner + Tabular Cash / Total Assets */}
         <div className="min-w-0 flex-1">
           <div
-            className={`flex items-center gap-1.5 px-2 py-0.5 rounded-lg mb-1 ${
+            className={`flex items-center gap-1 px-1.5 sm:px-2 py-0.5 rounded-lg mb-1 ${
               isRightCorner ? 'justify-end flex-row-reverse' : 'justify-between'
             }`}
             style={{
-              background: `linear-gradient(90deg, ${player.color}DD, ${player.color}88)`,
+              background: `linear-gradient(90deg, ${player.color}EE, ${player.color}99)`,
             }}
           >
-            <span className="font-display font-black text-xs text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)] truncate">
+            <span className="font-display font-black text-[11px] sm:text-xs text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.7)] truncate">
               {player.name}
             </span>
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               {isCurrentTurn && !player.bankrupt && (
-                <span className="px-1.5 py-0.2 rounded-full bg-[#FEF08A] text-[#451A03] text-[9px] font-black uppercase tracking-wide shadow">
+                <span className="px-1.5 py-[1px] rounded-full bg-[#FEF08A] text-[#451A03] text-[8px] sm:text-[9px] font-black uppercase tracking-wide shadow">
                   Lượt
                 </span>
               )}
@@ -212,34 +212,34 @@ const CornerPlayerCard: React.FC<{
                   aria-label="Mất kết nối"
                 />
               )}
-              {player.bankrupt && <Skull className="w-3.5 h-3.5 text-white" />}
+              {player.bankrupt && <Skull className="w-3 h-3 text-white" />}
               {player.inJail && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-amber-100 bg-black/30 px-1 rounded">
+                <span className="font-num inline-flex items-center gap-0.5 text-[9px] font-black text-amber-100 bg-black/35 px-1 rounded">
                   <Lock className="w-2.5 h-2.5" />
                   {player.jailTurns}/3
                 </span>
               )}
               {player.pendingTravel && (
-                <Plane className="w-3.5 h-3.5 text-white animate-pulse" />
+                <Plane className="w-3 h-3 text-white animate-pulse" />
               )}
               {player.jailFreeCards > 0 && (
-                <KeyRound className="w-3.5 h-3.5 text-amber-100" />
+                <KeyRound className="w-3 h-3 text-amber-100" />
               )}
             </div>
           </div>
 
           {!player.bankrupt ? (
-            <div className="px-1 space-y-0.5">
+            <div className="px-0.5 sm:px-1 space-y-0.5">
               <div
                 className={`flex items-baseline justify-between gap-1 ${
                   isRightCorner ? 'flex-row-reverse' : ''
                 }`}
               >
-                <span className="text-[10px] font-bold text-[#D9C2A3]">
+                <span className="text-[9px] sm:text-[10px] font-bold text-[#D9C2A3]">
                   Tiền
                 </span>
                 <span
-                  className={`font-display text-sm font-black leading-none ${
+                  className={`font-num text-xs sm:text-[15px] font-black leading-none ${
                     player.cash < 0
                       ? 'text-rose-400'
                       : player.cash < 600
@@ -255,26 +255,26 @@ const CornerPlayerCard: React.FC<{
                   isRightCorner ? 'flex-row-reverse' : ''
                 }`}
               >
-                <span className="text-[10px] font-semibold text-[#BFA582]">
+                <span className="text-[9px] sm:text-[10px] font-semibold text-[#BFA582]">
                   Tổng
                 </span>
-                <span className="font-display text-[11px] font-extrabold text-[#FFF7E6] leading-none">
+                <span className="font-num text-[10px] sm:text-xs font-extrabold text-[#FFF7E6] leading-none">
                   {formatMoney(netWorth)}
                 </span>
               </div>
             </div>
           ) : (
-            <div className="px-1 text-[11px] font-black text-rose-300 uppercase">
+            <div className="px-1 text-[10px] sm:text-[11px] font-black text-rose-300 uppercase">
               Phá sản
             </div>
           )}
         </div>
       </div>
 
-      {/* Compact Owned Property Badges (Vector icons, zero emoji) */}
+      {/* Compact Owned Property Chips (single scrollable strip on mobile so cards stay slim) */}
       {!player.bankrupt && sortedOwned.length > 0 && (
         <div
-          className={`mt-1.5 pt-1.5 border-t border-[#C99846]/30 flex flex-wrap gap-1 ${
+          className={`mt-1.5 pt-1 border-t border-[#C99846]/30 flex flex-nowrap sm:flex-wrap overflow-x-auto sm:overflow-visible gap-1 ${
             isRightCorner ? 'justify-end' : 'justify-start'
           }`}
         >
@@ -297,7 +297,7 @@ const CornerPlayerCard: React.FC<{
                 onClick={() => onInspectTile(t.id)}
                 title={t.name}
                 aria-label={`Xem thông tin ${t.name}`}
-                className={`h-4 min-w-[16px] px-1 rounded flex items-center justify-center text-[9px] font-black transition hover:scale-110 cursor-pointer text-white shadow-sm ${
+                className={`font-num shrink-0 h-4 min-w-[16px] px-1 rounded flex items-center justify-center text-[9px] font-black transition hover:scale-110 cursor-pointer text-white shadow-sm ${
                   fullMono || isLandmark ? 'ring-1.5 ring-amber-300' : ''
                 }`}
                 style={{ backgroundColor: dotColor }}
@@ -351,6 +351,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
 }) => {
   const currentPlayer = state.players[state.currentPlayerIndex];
   const human = state.players.find((p) => p.id === humanId)!;
+  const humanOwnedCount = getOwnedTiles(humanId, state.tiles, state.properties).length;
   const isHumanTurn = currentPlayer?.id === humanId && !currentPlayer.bankrupt;
   const isHumanTravelMode = isHumanTurn && state.turnPhase === 'await_travel';
   const isHumanWorldCupMode = isHumanTurn && state.turnPhase === 'await_worldcup';
@@ -368,13 +369,15 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
     return () => window.clearTimeout(t);
   }, [latestLogId]);
 
-  // Symmetric 4 corners matching 360mobi seats & 3D cash stack anchors:
-  // 1: Bottom-Right (You), 2: Bottom-Left (Bot 1), 3: Top-Left (Bot 2), 4: Top-Right (Bot 3)
+  // Responsive Non-Overlapping 4 Corner Anchors:
+  // Mobile (<640px): Top cards sit neatly BELOW top utility bar (top-[54px]),
+  //                  Bottom cards sit neatly ABOVE bottom dock (bottom-[62px]).
+  // Desktop (>=640px): True 4 corners matching 360mobi seats & 3D cash stacks.
   const cornerPositions = [
-    'bottom-3 right-3',
-    'bottom-3 left-3',
-    'top-3 left-3',
-    'top-3 right-3',
+    'bottom-[66px] right-2 sm:bottom-3 sm:right-3',
+    'bottom-[66px] left-2 sm:bottom-3 sm:left-3',
+    'top-[58px] left-2 sm:top-3 sm:left-3',
+    'top-[58px] right-2 sm:top-3 sm:right-3',
   ];
 
   const inspectedTile =
@@ -408,7 +411,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden select-none">
+    <div className="relative w-screen h-[100dvh] overflow-hidden select-none">
       {/* FULL-SCREEN 32-TILE 9x9 DIAMOND MINIATURE WORLD 3D CANVAS */}
       <Board3DScene
         state={state}
@@ -422,32 +425,39 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
 
       {/* FLOATING COMMERCIAL MOBILE GAME HUD LAYER */}
       <div className="pointer-events-none fixed inset-0 z-20">
-        {/* TOP-CENTER SYMMETRIC WOODEN TURN + UTILITY BAR & AUTO-FADING EVENT TOAST */}
+        {/* TOP-CENTER WOODEN TURN + UTILITY BAR & AUTO-FADING EVENT TOAST */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[440px]"
+          className="absolute top-2 sm:top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 w-[calc(100vw-16px)] sm:w-auto max-w-[440px]"
         >
-          <div className="pointer-events-auto game-wood-pill rounded-full px-2.5 py-1 flex items-center gap-1.5 text-xs">
-            <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-[#3B1D06] text-[10px] font-black tracking-wide">
+          <div className="pointer-events-auto game-wood-pill rounded-full px-2 sm:px-2.5 py-1 flex items-center justify-center gap-1 sm:gap-1.5 text-xs">
+            <span className="font-num px-1.5 py-0.5 rounded-md bg-amber-400 text-[#3B1D06] text-[10px] font-black tracking-wide shrink-0">
               {onlineInfo ? onlineInfo.roomCode : MAPS[state.mapId].badge}
             </span>
-            {onlineInfo && (
-              onlineInfo.connectionStatus === 'connected' ? (
-                <Wifi className="w-3.5 h-3.5 text-emerald-300" aria-label="Đang kết nối" />
+            {onlineInfo &&
+              (onlineInfo.connectionStatus === 'connected' ? (
+                <Wifi
+                  className="w-3.5 h-3.5 text-emerald-300 shrink-0"
+                  aria-label="Đang kết nối"
+                />
               ) : (
-                <WifiOff className="w-3.5 h-3.5 text-amber-300 animate-pulse" aria-label="Đang kết nối lại" />
-              )
-            )}
+                <WifiOff
+                  className="w-3.5 h-3.5 text-amber-300 animate-pulse shrink-0"
+                  aria-label="Đang kết nối lại"
+                />
+              ))}
             {currentPlayer && (
-              <span className="inline-flex items-center gap-1.5 font-display font-black text-[#FFF8EB] pr-1">
+              <span className="inline-flex items-center gap-1.5 font-display font-black text-[#FFF8EB] pr-0.5 min-w-0">
                 <span
-                  className="w-2.5 h-2.5 rounded-full border border-white/80"
+                  className="w-2.5 h-2.5 rounded-full border border-white/80 shrink-0"
                   style={{ backgroundColor: currentPlayer.color }}
                 />
-                <span className="max-w-[90px] truncate">{currentPlayer.name}</span>
+                <span className="max-w-[78px] sm:max-w-[96px] truncate">
+                  {currentPlayer.name}
+                </span>
               </span>
             )}
-            <span className="text-[11px] text-[#E5C99C] font-bold pr-1 border-r border-[#C99846]/40">
+            <span className="font-num text-[11px] text-[#E5C99C] font-bold pr-1.5 border-r border-[#C99846]/40 shrink-0">
               L{state.turnNumber}
             </span>
 
@@ -456,7 +466,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               onClick={onToggleSpeed}
               title="Tốc độ Bot"
               aria-label={`Tốc độ Bot ${botSpeed}x`}
-              className={`inline-flex items-center gap-0.5 min-h-[30px] px-2 rounded-full text-[11px] font-extrabold transition cursor-pointer ${
+              className={`font-num inline-flex items-center gap-0.5 min-h-[34px] sm:min-h-[32px] px-2 rounded-full text-[11px] font-extrabold transition cursor-pointer shrink-0 ${
                 botSpeed === 2
                   ? 'bg-amber-400 text-[#3B1D06]'
                   : 'text-[#F5E6CC] hover:bg-white/10'
@@ -471,7 +481,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               onClick={onToggleSound}
               title="Âm thanh"
               aria-label={soundEnabled ? 'Tắt âm thanh' : 'Bật âm thanh'}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-white/10 transition cursor-pointer"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-white/10 transition cursor-pointer shrink-0"
             >
               {soundEnabled ? (
                 <Volume2 className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
@@ -485,7 +495,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               onClick={onOpenRules}
               title="Luật chơi"
               aria-label="Mở luật chơi"
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-white/10 hover:text-amber-300 transition cursor-pointer"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-white/10 hover:text-amber-300 transition cursor-pointer shrink-0"
             >
               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -495,14 +505,15 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               onClick={onExitToHome}
               title="Thoát về trang chủ"
               aria-label="Thoát về trang chủ"
-              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-rose-500/25 hover:text-rose-200 transition cursor-pointer"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-[#F5E6CC] hover:bg-rose-500/25 hover:text-rose-200 transition cursor-pointer shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
 
+          {/* Event Toast (Desktop below bar, hidden when faded) */}
           <div
-            className={`flex flex-col items-center gap-0.5 text-center transition-opacity duration-500 ${
+            className={`hidden sm:flex flex-col items-center gap-0.5 text-center transition-opacity duration-500 ${
               logVisible ? 'opacity-100' : 'opacity-0'
             }`}
           >
@@ -510,7 +521,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               <div
                 key={entry.id}
                 style={{ opacity: idx === 0 ? 1 : 0.72 }}
-                className="px-3 py-0.5 rounded-full bg-[#2B1D16]/85 border border-[#C99846]/50 text-[11px] font-bold shadow-md truncate max-w-[330px]"
+                className="px-3 py-0.5 rounded-full bg-[#2B1D16]/88 border border-[#C99846]/55 text-[11px] font-bold shadow-md truncate max-w-[330px]"
               >
                 <span
                   className={
@@ -529,6 +540,19 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Mobile-only Single-Line Event Toast positioned cleanly between Top Plaques and Board */}
+        {recentLogs[0] && (
+          <div
+            className={`sm:hidden pointer-events-none absolute top-[134px] left-1/2 -translate-x-1/2 z-20 transition-opacity duration-500 ${
+              logVisible ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <div className="px-3 py-0.5 rounded-full bg-[#2B1D16]/88 border border-[#C99846]/55 text-[10px] font-bold shadow-md truncate max-w-[84vw] text-[#FFF7E6]">
+              {recentLogs[0].text}
+            </div>
+          </div>
+        )}
 
         {/* 4 NUMBERED CORNER PLAYER PLAQUES (1, 2, 3, 4) */}
         {state.players.map((p, idx) => {
@@ -559,38 +583,46 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
         {/* IN-BOARD LOWER CENTER: CHUNKY 3D CARTOON PHYSICAL "ĐỔ" BUTTON */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute top-[61%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2.5"
+          className="absolute top-[58%] sm:top-[61%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-2"
         >
           {isHumanTravelMode && (
-            <div className="pointer-events-auto game-wood-pill rounded-full px-5 py-2 border-2 border-sky-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
+            <div className="pointer-events-auto game-wood-pill rounded-full px-4 sm:px-5 py-2 border-2 border-sky-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
               <Plane className="w-4 h-4 text-sky-300" aria-hidden="true" />
-              Chọn ô bất kỳ để bay tới
+              Chọn ô bay tới
             </div>
           )}
 
           {isHumanWorldCupMode && (
-            <div className="pointer-events-auto game-wood-pill rounded-full px-5 py-2 border-2 border-amber-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
+            <div className="pointer-events-auto game-wood-pill rounded-full px-4 sm:px-5 py-2 border-2 border-amber-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
               <Trophy className="w-4 h-4 text-amber-300" aria-hidden="true" />
-              Triển Lãm · Chọn 1 ô ×2
+              Triển Lãm · Chọn ô ×2
             </div>
           )}
 
           {isHumanBoostMode && (
-            <div className="pointer-events-auto game-wood-pill rounded-full px-5 py-2 border-2 border-pink-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
+            <div className="pointer-events-auto game-wood-pill rounded-full px-4 sm:px-5 py-2 border-2 border-pink-400 text-[#FFF8EB] font-display font-black text-xs flex items-center gap-2 shadow-xl animate-bounce">
               <Sparkles className="w-4 h-4 text-pink-300" aria-hidden="true" />
-              Đội Giá · Chọn 1 ô ×2
+              Đội Giá · Chọn ô ×2
             </div>
           )}
 
           {isHumanTurn && state.turnPhase === 'await_roll' && (
-            <button
-              type="button"
-              onClick={onRollDice}
-              aria-label="Tung xúc xắc"
-              className="pointer-events-auto game-btn-roll w-24 h-24 sm:w-28 sm:h-28 rounded-full font-display text-white font-black text-2xl sm:text-3xl tracking-wider cursor-pointer flex flex-col items-center justify-center select-none"
-            >
-              <span className="drop-shadow-[0_2px_2px_rgba(80,7,36,0.75)]">ĐỔ</span>
-            </button>
+            <div className="relative flex items-center justify-center">
+              <span
+                className="pointer-events-none absolute -inset-2 rounded-full border-[3px] border-amber-300/80 animate-roll-halo"
+                aria-hidden="true"
+              />
+              <button
+                type="button"
+                onClick={onRollDice}
+                aria-label="Tung xúc xắc"
+                className="pointer-events-auto relative game-btn-roll w-20 h-20 sm:w-28 sm:h-28 rounded-full font-display text-white font-black text-xl sm:text-3xl tracking-wider cursor-pointer flex flex-col items-center justify-center select-none"
+              >
+                <span className="drop-shadow-[0_2px_2px_rgba(80,7,36,0.75)]">
+                  ĐỔ
+                </span>
+              </button>
+            </div>
           )}
 
           {/* Jail Quick Escape Pills under ĐỔ when stuck on Hoang Đảo */}
@@ -602,7 +634,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
                   type="button"
                   disabled={human.cash < JAIL_FINE}
                   onClick={onPayJailFine}
-                  className="game-btn-gold inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full font-display font-black text-xs disabled:opacity-40 cursor-pointer"
+                  className="game-btn-gold font-num inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-full font-black text-xs disabled:opacity-40 cursor-pointer"
                 >
                   <Coins className="w-3.5 h-3.5" aria-hidden="true" />
                   Trả {formatMoney(JAIL_FINE)}
@@ -611,7 +643,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
                   <button
                     type="button"
                     onClick={onUseJailCard}
-                    className="game-btn-emerald inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-full font-display font-black text-xs cursor-pointer"
+                    className="game-btn-emerald inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-full font-display font-black text-xs cursor-pointer"
                   >
                     <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
                     Thẻ Thoát
@@ -624,7 +656,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
             <button
               type="button"
               onClick={onEndTurn}
-              className="pointer-events-auto game-btn-emerald min-h-[48px] px-8 py-3 rounded-full font-display font-black text-sm tracking-wide cursor-pointer"
+              className="pointer-events-auto game-btn-emerald min-h-[48px] px-7 sm:px-8 py-3 rounded-full font-display font-black text-sm tracking-wide cursor-pointer"
             >
               XONG LƯỢT
             </button>
@@ -635,7 +667,7 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenDebtModal}
-                className="pointer-events-auto px-6 py-3 rounded-full bg-gradient-to-b from-rose-400 to-rose-600 border-2 border-rose-100 border-b-4 border-b-rose-900 text-white font-display font-black text-sm shadow-xl cursor-pointer"
+                className="pointer-events-auto game-btn-crimson font-num min-h-[48px] px-6 py-3 rounded-full font-black text-sm cursor-pointer"
               >
                 Trả nợ ({formatMoney(human.cash)})
               </button>
@@ -653,26 +685,31 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
         {/* BOTTOM-CENTER WARM WOOD & GOLD QUICK DOCK (Tài sản & Giao dịch) */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 game-wood-pill rounded-full px-2 py-1.5 flex items-center gap-1.5"
+          className="pointer-events-auto absolute bottom-2 sm:bottom-3 left-1/2 -translate-x-1/2 z-30 game-wood-pill rounded-full p-1 sm:px-2 sm:py-1.5 flex items-center gap-1.5"
         >
           <button
             type="button"
             disabled={!canHumanManage}
             onClick={onOpenManage}
-            className="whitespace-nowrap inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-[#FFF7E6]/10 hover:bg-emerald-500/25 border border-[#C99846]/45 text-[#FFF7E6] text-xs font-extrabold transition disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+            className="whitespace-nowrap inline-flex items-center gap-1.5 min-h-[40px] px-3.5 sm:px-4 rounded-full bg-[#FFF7E6]/10 hover:bg-emerald-500/25 border border-[#C99846]/50 text-[#FFF7E6] text-xs font-extrabold transition disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <Building2 className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-            Tài sản
+            <span>Tài sản</span>
+            {humanOwnedCount > 0 && (
+              <span className="font-num px-1.5 py-0.2 rounded-full bg-emerald-500/35 text-emerald-200 text-[10px] font-black">
+                {humanOwnedCount}
+              </span>
+            )}
           </button>
 
           <button
             type="button"
             disabled={!canHumanManage || !canTrade}
             onClick={onOpenTrade}
-            className="whitespace-nowrap inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-full bg-[#FFF7E6]/10 hover:bg-amber-400/25 border border-[#C99846]/45 text-[#FFF7E6] text-xs font-extrabold transition disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+            className="whitespace-nowrap inline-flex items-center gap-1.5 min-h-[40px] px-3.5 sm:px-4 rounded-full bg-[#FFF7E6]/10 hover:bg-amber-400/25 border border-[#C99846]/50 text-[#FFF7E6] text-xs font-extrabold transition disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <ArrowLeftRight className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-            Giao dịch
+            <span>Giao dịch</span>
           </button>
         </div>
       </div>
@@ -680,12 +717,12 @@ export const GameBoardView: React.FC<GameBoardViewProps> = ({
       {/* CLICKED TILE TITLE DEED MODAL (Spring Pop-in) */}
       {inspectedTile && !isHumanTravelMode && !isHumanOwnTilePickMode && (
         <div
-          className="fixed inset-0 z-40 bg-[#2B1D16]/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-40 bg-[#2B1D16]/48 backdrop-blur-[2px] flex items-center justify-center p-4"
           onClick={() => onSelectTile(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-modal-pop"
+            className="w-full max-w-[332px] animate-modal-pop"
           >
             <TitleDeedCard
               tile={inspectedTile}

@@ -1,15 +1,73 @@
 @import "tailwindcss";
 
+/* ============================================================
+   3-LAYER DESIGN TOKEN ARCHITECTURE (design-system + ui-ux-pro-max)
+   Theme: Premium Miniature 3D Board Game (Warm Daylight Toy World)
+   ============================================================ */
 :root {
-  --bg-table-parchment: #d8c5a5;
-  --wood-dark: #2c1d15;
-  --wood-mid: #4e3324;
-  --gold-rim: #e8b84b;
-  --gold-bright: #fde047;
-  --cream-surface: #fff9ee;
-  --cream-border: #e2cca8;
+  /* Layer 1: Primitive Palette */
+  --p-parchment-200: #eadbc4;
+  --p-parchment-300: #d8c5a5;
+  --p-cream-50: #fffdf8;
+  --p-cream-100: #fff8eb;
+  --p-cream-200: #f6ead6;
+  --p-cream-300: #e8d6b7;
+  --p-cream-400: #d4b078;
+
+  --p-wood-950: #1a0f09;
+  --p-wood-900: #261810;
+  --p-wood-800: #3a261b;
+  --p-wood-700: #4f3525;
+  --p-wood-600: #6b4934;
+  --p-wood-500: #8a6436;
+
+  --p-gold-200: #fef08a;
+  --p-gold-300: #fde047;
+  --p-gold-400: #fbbf24;
+  --p-gold-500: #f59e0b;
+  --p-gold-600: #d97706;
+  --p-gold-800: #92400e;
+  --p-gold-rim: #c99846;
+
+  --p-emerald-300: #6ee7b7;
+  --p-emerald-400: #4ade80;
+  --p-emerald-600: #16a34a;
+  --p-emerald-700: #15803d;
+  --p-emerald-900: #14532d;
+
+  --p-sky-300: #7dd3fc;
+  --p-sky-400: #38bdf8;
+  --p-sky-600: #0284c7;
+  --p-sky-800: #075985;
+
+  --p-crimson-300: #fda4af;
+  --p-crimson-400: #fb7185;
+  --p-crimson-500: #f43f5e;
+  --p-crimson-700: #be123c;
+  --p-crimson-900: #881337;
+
+  /* Layer 2: Semantic Tokens */
+  --bg-table-parchment: var(--p-parchment-300);
+  --surface-wood-dark: var(--p-wood-900);
+  --surface-wood-mid: var(--p-wood-700);
+  --surface-cream: var(--p-cream-100);
+  --surface-cream-elevated: var(--p-cream-50);
+  --surface-cream-muted: var(--p-cream-200);
+  --border-gold: var(--p-gold-rim);
+  --border-cream: var(--p-cream-400);
   --ink-primary: #2b1d16;
-  --ink-muted: #6f5643;
+  --ink-secondary: #5c4332;
+  --ink-muted: #785d47;
+  --ink-on-wood: #fff8eb;
+  --ink-on-gold: #3b1d06;
+  --focus-ring: rgba(251, 191, 36, 0.85);
+
+  /* Layer 3: Component Radii & Motion */
+  --radius-card: 1.5rem;
+  --radius-button: 1rem;
+  --radius-pill: 9999px;
+  --motion-press: 110ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  --motion-pop: 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 @layer base {
@@ -21,6 +79,9 @@
     margin: 0;
     padding: 0;
     font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-table-parchment);
+    color: var(--ink-primary);
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1,
@@ -29,123 +90,223 @@
   .font-display {
     font-family: 'Nunito', 'Be Vietnam Pro', system-ui, sans-serif;
   }
+
+  button:focus-visible,
+  input:focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.font-num {
+  font-family: 'Nunito', 'Be Vietnam Pro', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================================
-   COMMERCIAL 3D MINIATURE BOARD GAME HUD & CLAYMORPHIC SURFACES
-   (UI/UX Pro Max — Claymorphism + Warm Wood & Gold Board Game)
+   PREMIUM 3D MINIATURE BOARD GAME SURFACES (Wood, Gold & Clay)
    ============================================================ */
 
 .game-hud-plate {
-  background: linear-gradient(180deg, #3b271c 0%, #261810 100%);
-  border: 2.5px solid #c99846;
+  background: linear-gradient(180deg, #432c1f 0%, #261810 100%);
+  border: 2px solid var(--border-gold);
   box-shadow:
-    0 8px 20px rgba(43, 29, 22, 0.45),
-    0 3px 0 #1a0f09,
-    inset 0 1.5px 0 rgba(255, 241, 204, 0.32);
+    0 8px 20px rgba(43, 29, 22, 0.44),
+    0 3px 0 var(--p-wood-950),
+    inset 0 1.5px 0 rgba(255, 244, 214, 0.34);
 }
 
 .game-hud-plate-active {
-  background: linear-gradient(180deg, #4b3120 0%, #2c1c12 100%);
-  border: 3px solid #fbbf24;
+  background: linear-gradient(180deg, #543723 0%, #2e1d13 100%);
+  border: 2.5px solid var(--p-gold-400);
   box-shadow:
-    0 0 0 3px rgba(251, 191, 36, 0.35),
-    0 10px 26px rgba(180, 83, 9, 0.48),
-    0 3px 0 #1a0f09,
-    inset 0 2px 0 rgba(254, 240, 138, 0.55);
+    0 0 0 3px rgba(251, 191, 36, 0.42),
+    0 12px 28px rgba(180, 83, 9, 0.5),
+    0 3px 0 var(--p-wood-950),
+    inset 0 2px 0 rgba(254, 240, 138, 0.65);
 }
 
 .game-wood-pill {
-  background: linear-gradient(180deg, #473022 0%, #2d1d14 100%);
-  border: 2px solid #c99846;
+  background: linear-gradient(180deg, #4c3323 0%, #2c1c13 100%);
+  border: 2px solid var(--border-gold);
   box-shadow:
-    0 6px 16px rgba(43, 29, 22, 0.42),
-    0 2.5px 0 #1a0f09,
-    inset 0 1px 0 rgba(255, 241, 204, 0.28);
+    0 6px 18px rgba(43, 29, 22, 0.42),
+    0 2.5px 0 var(--p-wood-950),
+    inset 0 1.5px 0 rgba(255, 244, 214, 0.3);
+}
+
+.game-hero-crest {
+  background: linear-gradient(180deg, #563927 0%, #311f15 100%);
+  border: 3px solid var(--p-gold-400);
+  box-shadow:
+    0 14px 32px rgba(43, 29, 22, 0.55),
+    0 5px 0 var(--p-wood-950),
+    inset 0 2px 0 rgba(254, 240, 138, 0.55),
+    inset 0 -3px 8px rgba(26, 15, 9, 0.5);
 }
 
 .game-clay-card {
-  background: linear-gradient(180deg, #fffdf8 0%, #f8eedc 100%);
-  border: 3px solid #d4b078;
+  background: linear-gradient(180deg, var(--p-cream-50) 0%, var(--p-cream-200) 100%);
+  border: 3px solid var(--border-cream);
   box-shadow:
-    0 20px 44px rgba(43, 29, 22, 0.42),
-    0 6px 0 #8a6436,
-    inset 0 2px 0 rgba(255, 255, 255, 0.9);
+    0 18px 40px rgba(43, 29, 22, 0.4),
+    0 6px 0 var(--p-wood-500),
+    inset 0 2px 0 rgba(255, 255, 255, 0.92);
   color: var(--ink-primary);
 }
 
-/* Chunky 3D Glossy Cartoon Physical "ĐỔ" Button */
-.game-btn-roll {
-  background: radial-gradient(circle at 35% 24%, #ff9b8a 0%, #f43f5e 45%, #be123c 100%);
-  border: 4px solid #fff7e6;
+.game-clay-card-selected {
+  background: linear-gradient(180deg, #fffef9 0%, #fef3c7 100%);
+  border: 3px solid var(--p-gold-500);
   box-shadow:
-    0 8px 0 #881337,
-    0 14px 28px rgba(136, 19, 55, 0.48),
-    0 0 0 3px #d99b26,
-    inset 0 4px 6px rgba(255, 255, 255, 0.55),
-    inset 0 -4px 8px rgba(136, 19, 55, 0.45);
-  transition: transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 110ms ease;
+    0 0 0 4px rgba(251, 191, 36, 0.45),
+    0 22px 46px rgba(146, 64, 14, 0.38),
+    0 7px 0 var(--p-gold-800),
+    inset 0 2px 0 rgba(255, 255, 255, 0.96);
+  color: var(--ink-primary);
 }
 
-.game-btn-roll:hover {
+.game-modal-header {
+  background: linear-gradient(180deg, #523726 0%, #362217 100%);
+  border-bottom: 2.5px solid var(--border-gold);
+  box-shadow: inset 0 1px 0 rgba(255, 244, 214, 0.28);
+  color: var(--ink-on-wood);
+}
+
+/* ============================================================
+   TACTILE 3D CARTOON GAME BUTTONS
+   ============================================================ */
+
+/* Hero Physical 3D Glossy "ĐỔ" Button */
+.game-btn-roll {
+  background: radial-gradient(circle at 34% 22%, #ffb09e 0%, #f43f5e 46%, #be123c 100%);
+  border: 4px solid #fff8eb;
+  box-shadow:
+    0 8px 0 var(--p-crimson-900),
+    0 16px 30px rgba(136, 19, 55, 0.5),
+    0 0 0 3.5px #e8b84b,
+    inset 0 5px 8px rgba(255, 255, 255, 0.6),
+    inset 0 -5px 9px rgba(136, 19, 55, 0.45);
+  transition: transform var(--motion-press), box-shadow 110ms ease;
+}
+
+.game-btn-roll:hover:not(:disabled) {
   transform: translateY(-2px) scale(1.04);
   box-shadow:
-    0 10px 0 #881337,
-    0 18px 32px rgba(190, 18, 60, 0.55),
-    0 0 0 4px #fbbf24,
-    inset 0 5px 8px rgba(255, 255, 255, 0.65),
-    inset 0 -4px 8px rgba(136, 19, 55, 0.45);
+    0 10px 0 var(--p-crimson-900),
+    0 20px 36px rgba(190, 18, 60, 0.56),
+    0 0 0 4.5px var(--p-gold-400),
+    inset 0 6px 10px rgba(255, 255, 255, 0.72),
+    inset 0 -5px 9px rgba(136, 19, 55, 0.45);
 }
 
-.game-btn-roll:active {
+.game-btn-roll:active:not(:disabled) {
   transform: translateY(5px) scale(0.96);
   box-shadow:
-    0 3px 0 #881337,
+    0 3px 0 var(--p-crimson-900),
     0 6px 14px rgba(136, 19, 55, 0.4),
-    0 0 0 3px #d99b26,
-    inset 0 2px 4px rgba(255, 255, 255, 0.4);
+    0 0 0 3.5px #e8b84b,
+    inset 0 2px 4px rgba(255, 255, 255, 0.45);
 }
 
-/* Tactile Cartoon Game Buttons */
 .game-btn-gold {
-  background: linear-gradient(180deg, #fde047 0%, #f59e0b 65%, #d97706 100%);
+  background: linear-gradient(180deg, #fef08a 0%, #fbbf24 45%, #d97706 100%);
   border: 2px solid #fffbeb;
   box-shadow:
-    0 4px 0 #92400e,
-    0 8px 18px rgba(146, 64, 14, 0.32),
-    inset 0 2px 0 rgba(255, 255, 255, 0.65);
-  color: #3b1d06;
-  transition: transform 110ms ease, filter 110ms ease;
+    0 4px 0 var(--p-gold-800),
+    0 9px 20px rgba(146, 64, 14, 0.34),
+    inset 0 2px 0 rgba(255, 255, 255, 0.72);
+  color: var(--ink-on-gold);
+  transition: transform var(--motion-press), filter 110ms ease, box-shadow 110ms ease;
 }
 .game-btn-gold:hover:not(:disabled) {
   filter: brightness(1.05);
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
 }
 .game-btn-gold:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #92400e;
+  box-shadow: 0 2px 0 var(--p-gold-800);
 }
 
 .game-btn-emerald {
-  background: linear-gradient(180deg, #4ade80 0%, #16a34a 75%, #15803d 100%);
+  background: linear-gradient(180deg, #6ee7b7 0%, #22c55e 42%, #15803d 100%);
   border: 2px solid #ecfdf5;
   box-shadow:
-    0 4px 0 #14532d,
-    0 8px 18px rgba(20, 83, 45, 0.35),
-    inset 0 2px 0 rgba(255, 255, 255, 0.55);
+    0 4px 0 var(--p-emerald-900),
+    0 9px 20px rgba(20, 83, 45, 0.36),
+    inset 0 2px 0 rgba(255, 255, 255, 0.6);
   color: #ffffff;
-  transition: transform 110ms ease, filter 110ms ease;
+  transition: transform var(--motion-press), filter 110ms ease, box-shadow 110ms ease;
 }
 .game-btn-emerald:hover:not(:disabled) {
   filter: brightness(1.06);
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
 }
 .game-btn-emerald:active:not(:disabled) {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #14532d;
+  box-shadow: 0 2px 0 var(--p-emerald-900);
 }
 
-/* 3D Dice & Animations (Start Screen) */
+.game-btn-sky {
+  background: linear-gradient(180deg, #7dd3fc 0%, #0ea5e9 48%, #0369a1 100%);
+  border: 2px solid #f0f9ff;
+  box-shadow:
+    0 4px 0 var(--p-sky-800),
+    0 9px 20px rgba(7, 89, 133, 0.34),
+    inset 0 2px 0 rgba(255, 255, 255, 0.62);
+  color: #ffffff;
+  transition: transform var(--motion-press), filter 110ms ease, box-shadow 110ms ease;
+}
+.game-btn-sky:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1.5px);
+}
+.game-btn-sky:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--p-sky-800);
+}
+
+.game-btn-cream {
+  background: linear-gradient(180deg, #fffdf8 0%, #ead8bc 100%);
+  border: 2px solid #fffefb;
+  box-shadow:
+    0 4px 0 #b8986b,
+    0 6px 14px rgba(74, 52, 37, 0.2),
+    inset 0 2px 0 rgba(255, 255, 255, 0.85);
+  color: #4a3425;
+  transition: transform var(--motion-press), filter 110ms ease, box-shadow 110ms ease;
+}
+.game-btn-cream:hover:not(:disabled) {
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+}
+.game-btn-cream:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #b8986b;
+}
+
+.game-btn-crimson {
+  background: linear-gradient(180deg, #fb7185 0%, #e11d48 65%, #be123c 100%);
+  border: 2px solid #fff1f2;
+  box-shadow:
+    0 4px 0 var(--p-crimson-900),
+    0 8px 18px rgba(136, 19, 55, 0.36),
+    inset 0 2px 0 rgba(255, 255, 255, 0.52);
+  color: #ffffff;
+  transition: transform var(--motion-press), filter 110ms ease, box-shadow 110ms ease;
+}
+.game-btn-crimson:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+}
+.game-btn-crimson:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--p-crimson-900);
+}
+
+/* ============================================================
+   3D DICE & KEYFRAME ANIMATIONS
+   ============================================================ */
 .dice-scene {
   perspective: 600px;
 }
@@ -231,6 +392,17 @@
   }
 }
 
+@keyframes rollHaloPulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.15;
+  }
+}
+
 .animate-float-1 {
   animation: floatSlow 3.6s ease-in-out infinite;
 }
@@ -252,7 +424,11 @@
 }
 
 .animate-modal-pop {
-  animation: modalPopIn 220ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  animation: modalPopIn var(--motion-pop) forwards;
+}
+
+.animate-roll-halo {
+  animation: rollHaloPulse 1.9s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -260,6 +436,7 @@
   .animate-float-2,
   .animate-dice-shake,
   .animate-dice-roll,
+  .animate-roll-halo,
   .animate-pulse,
   .animate-bounce {
     animation: none !important;

@@ -64,7 +64,7 @@ export const StartFlow: React.FC<StartFlowProps> = ({
   const activeMapPreview: MapId = activeRoom ? activeRoom.mapId : mapId;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden text-[#2B1D16] flex items-center justify-center">
+    <div className="relative min-h-[100dvh] h-[100dvh] w-screen overflow-y-auto overflow-x-hidden text-[#2B1D16] flex items-center justify-center py-4">
       {/* Shared Slowly-Rotating 3D Miniature Board Background across all Start/Lobby/Waiting screens */}
       <Background3DCanvas mapId={activeMapPreview} />
 
@@ -101,6 +101,7 @@ export const StartFlow: React.FC<StartFlowProps> = ({
         />
       ) : step === 'map' ? (
         <MapSelectView
+          initialMapId={mapId}
           onHoverMap={(id) => setMapId(id)}
           onSelectMap={(id) => {
             setMapId(id);

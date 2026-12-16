@@ -42,4 +42,5 @@ Generated from **UI/UX Pro Max** local intelligence (`products.csv #120 Casual P
 - Minimum touch target `>= 44×44px` on all HUD & modal controls.
 - Vector SVG icons (`lucide-react` + custom SVG Chibi portraits) — NO raw emoji as structural UI icons.
 - Tactile physical press states (`translate-y` / `border-b` squish within `100–150ms`) without layout jitter.
-- Compact corner HUD frames that never obscure the 3D diamond board across desktop, tablet, and mobile.
+- Three-layer token hierarchy (`--p-*` → semantic → `.game-btn-*` / `.game-clay-card*` / `.game-hud-plate*`) with `.font-num` (`tabular-nums`) on all money, rent, and turn counters.
+- Responsive Isometric Camera + non-overlapping mobile HUD tiers so the 32-tile diamond board is never cropped or obscured on phone (`390×844`), tablet (`768×1024`), or desktop (`1280×800`).
