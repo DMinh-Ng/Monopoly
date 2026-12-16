@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <linearGradient id="goldCoin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFBE0"/>
+      <stop offset="28%" stop-color="#FDE047"/>
+      <stop offset="68%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#92400E"/>
+    </linearGradient>
+    <radialGradient id="crimsonDome" cx="38%" cy="26%" r="70%">
+      <stop offset="0%" stop-color="#FF9BA8"/>
+      <stop offset="32%" stop-color="#F43F5E"/>
+      <stop offset="72%" stop-color="#E11D48"/>
+      <stop offset="100%" stop-color="#881337"/>
+    </radialGradient>
+    <linearGradient id="topGloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- Sculpted Gold Coin Bezel Ring -->
+  <circle cx="80" cy="80" r="76" fill="url(#goldCoin)" stroke="#78350F" stroke-width="3"/>
+  <circle cx="80" cy="80" r="68" fill="#FFF8EB" stroke="#B45309" stroke-width="2"/>
+  <!-- Candy-Crimson 3D Glossy Dome -->
+  <circle cx="80" cy="80" r="61" fill="url(#crimsonDome)" stroke="#9F1239" stroke-width="2"/>
+  <!-- Curved Top Glass Specular Crescent -->
+  <ellipse cx="78" cy="48" rx="38" ry="18" fill="url(#topGloss)"/>
+  <!-- Subtle Gold Bezel Dots at 12, 3, 6, 9 o'clock -->
+  <circle cx="80" cy="8.5" r="2.6" fill="#FFFBEB"/>
+  <circle cx="151.5" cy="80" r="2.6" fill="#FFFBEB"/>
+  <circle cx="80" cy="151.5" r="2.6" fill="#FFFBEB"/>
+  <circle cx="8.5" cy="80" r="2.6" fill="#FFFBEB"/>
+</svg>

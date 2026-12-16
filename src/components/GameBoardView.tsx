@@ -229,19 +229,19 @@ const CornerPlayerCard: React.FC<{
           </div>
 
           {!player.bankrupt ? (
-            <div className="px-0.5 sm:px-1 space-y-0.5">
+            <div className="px-1 py-0.5 rounded-lg bg-[#0A1842]/45 space-y-0.5">
               <div
                 className={`flex items-baseline justify-between gap-1 ${
                   isRightCorner ? 'flex-row-reverse' : ''
                 }`}
               >
-                <span className="text-[9px] sm:text-[10px] font-bold text-[#D9C2A3]">
+                <span className="text-[9px] sm:text-[10px] font-bold text-sky-100/90">
                   Tiền
                 </span>
                 <span
-                  className={`font-num text-xs sm:text-[15px] font-black leading-none ${
+                  className={`font-num text-xs sm:text-[15px] font-black leading-none drop-shadow-[0_1px_1px_rgba(0,0,0,0.65)] ${
                     player.cash < 0
-                      ? 'text-rose-400'
+                      ? 'text-rose-300'
                       : player.cash < 600
                         ? 'text-amber-300'
                         : 'text-emerald-300'
@@ -255,10 +255,10 @@ const CornerPlayerCard: React.FC<{
                   isRightCorner ? 'flex-row-reverse' : ''
                 }`}
               >
-                <span className="text-[9px] sm:text-[10px] font-semibold text-[#BFA582]">
+                <span className="text-[9px] sm:text-[10px] font-semibold text-sky-200/80">
                   Tổng
                 </span>
-                <span className="font-num text-[10px] sm:text-xs font-extrabold text-[#FFF7E6] leading-none">
+                <span className="font-num text-[10px] sm:text-xs font-extrabold text-[#FFF8EB] leading-none">
                   {formatMoney(netWorth)}
                 </span>
               </div>

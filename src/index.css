@@ -14,12 +14,12 @@
   --p-cream-300: #e8d6b7;
   --p-cream-400: #d4b078;
 
-  --p-wood-950: #1a0f09;
-  --p-wood-900: #261810;
-  --p-wood-800: #3a261b;
-  --p-wood-700: #4f3525;
-  --p-wood-600: #6b4934;
-  --p-wood-500: #8a6436;
+  --p-wood-950: #0c1a42;
+  --p-wood-900: #132559;
+  --p-wood-800: #1c3982;
+  --p-wood-700: #244da8;
+  --p-wood-600: #3563c7;
+  --p-wood-500: #9a6b16;
 
   --p-gold-200: #fef08a;
   --p-gold-300: #fde047;
@@ -104,72 +104,92 @@
 }
 
 /* ============================================================
-   PREMIUM 3D MINIATURE BOARD GAME SURFACES (Wood, Gold & Clay)
+   ROYAL SAPPHIRE-GOLD GAME UI BOXES (Pinterest Monopoly GO / Royal Match)
+   Uses AI-generated hud-box-ai.jpg + sculpted SVG 9-slice frames
    ============================================================ */
 
 .game-hud-plate {
-  background: linear-gradient(180deg, #432c1f 0%, #261810 100%);
-  border: 2px solid var(--border-gold);
+  background-color: #16337a;
+  background-image:
+    linear-gradient(180deg, rgba(16, 35, 92, 0.14) 0%, rgba(10, 22, 60, 0.36) 100%),
+    url('/ui/hud-box-ai.jpg');
+  background-size: 100% 100%, 103.5% 107.5%;
+  background-position: center, center;
+  background-repeat: no-repeat;
+  border: 2px solid #f59e0b;
   box-shadow:
-    0 8px 20px rgba(43, 29, 22, 0.44),
-    0 3px 0 var(--p-wood-950),
-    inset 0 1.5px 0 rgba(255, 244, 214, 0.34);
+    0 9px 22px rgba(15, 23, 58, 0.46),
+    0 3px 0 #78350f,
+    inset 0 1px 0 rgba(255, 250, 220, 0.45);
 }
 
 .game-hud-plate-active {
-  background: linear-gradient(180deg, #543723 0%, #2e1d13 100%);
-  border: 2.5px solid var(--p-gold-400);
+  background-color: #1d44a3;
+  background-image:
+    linear-gradient(180deg, rgba(254, 240, 138, 0.12) 0%, rgba(12, 27, 74, 0.22) 100%),
+    url('/ui/hud-box-ai.jpg');
+  background-size: 100% 100%, 103.5% 107.5%;
+  background-position: center, center;
+  background-repeat: no-repeat;
+  border: 2.5px solid #fde047;
   box-shadow:
-    0 0 0 3px rgba(251, 191, 36, 0.42),
-    0 12px 28px rgba(180, 83, 9, 0.5),
-    0 3px 0 var(--p-wood-950),
-    inset 0 2px 0 rgba(254, 240, 138, 0.65);
+    0 0 0 3.5px rgba(253, 224, 71, 0.55),
+    0 12px 30px rgba(217, 119, 6, 0.52),
+    0 3.5px 0 #78350f,
+    inset 0 2px 0 rgba(255, 253, 224, 0.72);
 }
 
 .game-wood-pill {
-  background: linear-gradient(180deg, #4c3323 0%, #2c1c13 100%);
-  border: 2px solid var(--border-gold);
+  background: linear-gradient(180deg, #2756bd 0%, #17347c 56%, #102459 100%);
+  border: 2px solid #fbbf24;
   box-shadow:
-    0 6px 18px rgba(43, 29, 22, 0.42),
-    0 2.5px 0 var(--p-wood-950),
-    inset 0 1.5px 0 rgba(255, 244, 214, 0.3);
+    0 7px 18px rgba(15, 23, 58, 0.45),
+    0 3px 0 #78350f,
+    inset 0 1.5px 0 rgba(255, 251, 235, 0.48);
 }
 
 .game-hero-crest {
-  background: linear-gradient(180deg, #563927 0%, #311f15 100%);
-  border: 3px solid var(--p-gold-400);
+  background: linear-gradient(180deg, #2b60cf 0%, #193987 58%, #102459 100%);
+  border: 2.5px solid #fde047;
   box-shadow:
-    0 14px 32px rgba(43, 29, 22, 0.55),
-    0 5px 0 var(--p-wood-950),
-    inset 0 2px 0 rgba(254, 240, 138, 0.55),
-    inset 0 -3px 8px rgba(26, 15, 9, 0.5);
+    0 12px 28px rgba(15, 23, 58, 0.52),
+    0 4px 0 #78350f,
+    inset 0 2px 0 rgba(255, 253, 224, 0.65),
+    inset 0 -3px 8px rgba(12, 26, 66, 0.55);
 }
 
 .game-clay-card {
   background: linear-gradient(180deg, var(--p-cream-50) 0%, var(--p-cream-200) 100%);
-  border: 3px solid var(--border-cream);
+  border: 3.5px solid #e5a932;
+  outline: 2.5px solid #1d4ed8;
+  outline-offset: -1px;
   box-shadow:
-    0 18px 40px rgba(43, 29, 22, 0.4),
-    0 6px 0 var(--p-wood-500),
-    inset 0 2px 0 rgba(255, 255, 255, 0.92);
+    0 18px 42px rgba(15, 23, 58, 0.42),
+    0 6px 0 #172554,
+    inset 0 0 0 2px rgba(255, 252, 235, 0.85),
+    inset 0 3px 8px rgba(217, 119, 6, 0.14);
   color: var(--ink-primary);
 }
 
 .game-clay-card-selected {
-  background: linear-gradient(180deg, #fffef9 0%, #fef3c7 100%);
-  border: 3px solid var(--p-gold-500);
+  background: linear-gradient(180deg, #fffffa 0%, #fef3c7 100%);
+  border: 3.5px solid #fbbf24;
+  outline: 3px solid #2563eb;
+  outline-offset: -1px;
   box-shadow:
-    0 0 0 4px rgba(251, 191, 36, 0.45),
-    0 22px 46px rgba(146, 64, 14, 0.38),
-    0 7px 0 var(--p-gold-800),
+    0 0 0 5px rgba(253, 224, 71, 0.58),
+    0 22px 46px rgba(180, 83, 9, 0.42),
+    0 7px 0 #78350f,
     inset 0 2px 0 rgba(255, 255, 255, 0.96);
   color: var(--ink-primary);
 }
 
 .game-modal-header {
-  background: linear-gradient(180deg, #523726 0%, #362217 100%);
-  border-bottom: 2.5px solid var(--border-gold);
-  box-shadow: inset 0 1px 0 rgba(255, 244, 214, 0.28);
+  background: linear-gradient(180deg, #2b60cf 0%, #1b3d8f 54%, #122863 100%);
+  border-bottom: 3px solid #fbbf24;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 253, 230, 0.48),
+    0 2px 8px rgba(15, 23, 58, 0.28);
   color: var(--ink-on-wood);
 }
 
@@ -177,36 +197,34 @@
    TACTILE 3D CARTOON GAME BUTTONS
    ============================================================ */
 
-/* Hero Physical 3D Glossy "ĐỔ" Button */
+/* Hero Physical 3D Glossy "ĐỔ" Button with Sculpted Gold-Coin Medallion */
 .game-btn-roll {
-  background: radial-gradient(circle at 34% 22%, #ffb09e 0%, #f43f5e 46%, #be123c 100%);
-  border: 4px solid #fff8eb;
+  background-color: #e11d48;
+  background-image: url('/ui/roll-bezel.svg');
+  background-size: 104% 104%;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: none;
   box-shadow:
-    0 8px 0 var(--p-crimson-900),
-    0 16px 30px rgba(136, 19, 55, 0.5),
-    0 0 0 3.5px #e8b84b,
-    inset 0 5px 8px rgba(255, 255, 255, 0.6),
-    inset 0 -5px 9px rgba(136, 19, 55, 0.45);
-  transition: transform var(--motion-press), box-shadow 110ms ease;
+    0 8px 0 #78350f,
+    0 18px 34px rgba(136, 19, 55, 0.52);
+  transition: transform var(--motion-press), box-shadow 110ms ease, filter 110ms ease;
 }
 
 .game-btn-roll:hover:not(:disabled) {
-  transform: translateY(-2px) scale(1.04);
+  filter: brightness(1.06);
+  transform: translateY(-2px) scale(1.045);
   box-shadow:
-    0 10px 0 var(--p-crimson-900),
-    0 20px 36px rgba(190, 18, 60, 0.56),
-    0 0 0 4.5px var(--p-gold-400),
-    inset 0 6px 10px rgba(255, 255, 255, 0.72),
-    inset 0 -5px 9px rgba(136, 19, 55, 0.45);
+    0 10px 0 #78350f,
+    0 22px 38px rgba(190, 18, 60, 0.58),
+    0 0 0 4px rgba(253, 224, 71, 0.65);
 }
 
 .game-btn-roll:active:not(:disabled) {
   transform: translateY(5px) scale(0.96);
   box-shadow:
-    0 3px 0 var(--p-crimson-900),
-    0 6px 14px rgba(136, 19, 55, 0.4),
-    0 0 0 3.5px #e8b84b,
-    inset 0 2px 4px rgba(255, 255, 255, 0.45);
+    0 3px 0 #78350f,
+    0 6px 14px rgba(136, 19, 55, 0.42);
 }
 
 .game-btn-gold {
