@@ -166,32 +166,3 @@ export function getTokenWorldPosition(
   const [wx, wz] = localToWorldOffset(lx, lz, tf.rotY);
   return [tf.x + wx, tf.z + wz];
 }
-
-// Responsive Isometric Camera math for the 32-tile diamond board (BOARD_BASE_SIZE = 12.36)
-export const CAMERA_FOV = 37;
-export const ISO_Y_OVER_Z = 1.1; // Fixed isometric elevation (~47.7°), constant y / z ratio
-const ISO_NORM = Math.hypot(ISO_Y_OVER_Z, 1);
-export const ISO_DIR_Y = ISO_Y_OVER_Z / ISO_NORM;
-export const ISO_DIR_Z = 1 / ISO_NORM;
-export const CAMERA_MIN_DISTANCE = 26.2;
-export const CAMERA_MAX_DISTANCE = 64.0;
-
-export function computeResponsiveCameraDistance(
-  width: number,
-  height: number,
-  fovDeg: number = CAMERA_FOV,
-): number {
-  const aspect = Math.max(width, 1) / Math.max(height, 1);
-  const tanHalfV = Math.tan(((fovDeg / 2) * Math.PI) / 180);
-  const tanHalfH = tanHalfV * aspect;
-  const halfDiag = (BOARD_BASE_SIZE / 2) * Math.SQRT2;
-
-  const distForHeight =
-    (halfDiag * ISO_DIR_Y) / (0.86 * tanHalfV) + halfDiag * ISO_DIR_Z;
-  const distForWidth = halfDiag / (0.91 * tanHalfH);
-
-  return Math.min(
-    CAMERA_MAX_DISTANCE,
-    Math.max(CAMERA_MIN_DISTANCE, Math.max(distForHeight, distForWidth)),
-  );
-}

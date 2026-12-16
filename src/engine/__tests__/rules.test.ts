@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAMERA_MAX_DISTANCE,
-  CAMERA_MIN_DISTANCE,
-  computeResponsiveCameraDistance,
-} from '../../components/board3d/boardLayout';
-import {
   COLOR_GROUP_ORDER,
   MAP_VN_TILES,
   MAP_WORLD_TILES,
@@ -418,21 +413,5 @@ describe('360mobi 32-Tile Board & 10M Economy', () => {
     expect(doomLiq.soldTiles).toHaveLength(2);
     expect(doomLiq.properties[1].ownerId).toBeNull();
     expect(doomLiq.properties[29].ownerId).toBeNull();
-  });
-
-  it('clamps ResponsiveCamera distance across desktop, ultrawide, and mobile viewports', () => {
-    const desktop1280 = computeResponsiveCameraDistance(1280, 800);
-    const desktop1920 = computeResponsiveCameraDistance(1920, 1080);
-    const ultrawide = computeResponsiveCameraDistance(3440, 1440);
-    const mobile390 = computeResponsiveCameraDistance(390, 844);
-    const tinyNarrow = computeResponsiveCameraDistance(240, 900);
-
-    expect(desktop1280).toBeGreaterThanOrEqual(CAMERA_MIN_DISTANCE);
-    expect(desktop1280).toBeLessThan(30);
-    expect(desktop1920).toBe(desktop1280);
-    expect(ultrawide).toBe(desktop1280);
-    expect(mobile390).toBeGreaterThan(desktop1280);
-    expect(mobile390).toBeLessThanOrEqual(CAMERA_MAX_DISTANCE);
-    expect(tinyNarrow).toBe(CAMERA_MAX_DISTANCE);
   });
 });

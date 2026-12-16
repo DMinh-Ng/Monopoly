@@ -1,15 +1,8 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
 import { GameState } from '../../types/game';
-import {
-  CAMERA_FOV,
-  CAMERA_MIN_DISTANCE,
-  computeResponsiveCameraDistance,
-  ISO_DIR_Y,
-  ISO_DIR_Z,
-} from './boardLayout';
 import { BoardMesh } from './BoardMesh';
 import { CashStacks3D } from './CashStacks3D';
 import { Character3D } from './Character3D';
@@ -32,7 +25,11 @@ interface Board3DSceneProps {
   onSelectTile: (tileId: number) => void;
 }
 
-const BOARD_ORIGIN = new THREE.Vector3(0, 0, 0);
+const DESKTOP_CAM = { pos: new THREE.Vector3(0, 8.6, 9.0), fov: 36 };
+const COMPACT_CAM = { pos: new THREE.Vector3(0, 12.5, 13.0), fov: 38 };
+const CAM_LOOKAT = new THREE.Vector3(0, -0.1, 0);
+// Scales the 12.36-unit tabletop diorama so the board fills ~85% viewport height at [0, 8.6, 9.0]
+const WORLD_SCALE = 0.47;
 
 const ResponsiveCamera: React.FC<{
   pulse: CameraPulseEvent | null;
@@ -44,18 +41,16 @@ const ResponsiveCamera: React.FC<{
     t: 1,
   });
 
-  const targetPos = useMemo(() => {
-    const fov =
-      camera instanceof THREE.PerspectiveCamera ? camera.fov : CAMERA_FOV;
-    const distance = computeResponsiveCameraDistance(size.width, size.height, fov);
-    return new THREE.Vector3(0, distance * ISO_DIR_Y, distance * ISO_DIR_Z);
-  }, [camera, size.width, size.height]);
+  const preset = size.width >= 1024 ? DESKTOP_CAM : COMPACT_CAM;
 
   useEffect(() => {
-    camera.position.copy(targetPos);
-    camera.lookAt(BOARD_ORIGIN);
+    camera.position.copy(preset.pos);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.fov = preset.fov;
+    }
+    camera.lookAt(CAM_LOOKAT);
     camera.updateProjectionMatrix();
-  }, [camera, targetPos]);
+  }, [camera, preset]);
 
   useEffect(() => {
     if (pulse && !reducedMotion) {
@@ -73,25 +68,25 @@ const ResponsiveCamera: React.FC<{
       const decay = 1 - p.t;
 
       if (p.kind === 'dice') {
-        const shakeX = Math.sin(p.t * 36) * 0.08 * decay;
-        const shakeY = Math.cos(p.t * 30) * 0.05 * decay;
+        const shakeX = Math.sin(p.t * 36) * 0.04 * decay;
+        const shakeY = Math.cos(p.t * 30) * 0.03 * decay;
         camera.position.set(
-          targetPos.x + shakeX,
-          targetPos.y + shakeY,
-          targetPos.z,
+          preset.pos.x + shakeX,
+          preset.pos.y + shakeY,
+          preset.pos.z,
         );
       } else {
-        const zoom = Math.sin(p.t * Math.PI) * 0.95;
+        const zoom = Math.sin(p.t * Math.PI) * 0.45;
         camera.position.set(
-          targetPos.x,
-          targetPos.y - zoom * ISO_DIR_Y,
-          targetPos.z - zoom * ISO_DIR_Z,
+          preset.pos.x,
+          preset.pos.y - zoom * 0.69,
+          preset.pos.z - zoom * 0.72,
         );
       }
-      camera.lookAt(BOARD_ORIGIN);
+      camera.lookAt(CAM_LOOKAT);
     } else {
-      camera.position.lerp(targetPos, Math.min(1, delta * 10));
-      camera.lookAt(BOARD_ORIGIN);
+      camera.position.lerp(preset.pos, Math.min(1, delta * 10));
+      camera.lookAt(CAM_LOOKAT);
     }
   });
 
@@ -138,14 +133,10 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
         shadows
         dpr={[1, 2]}
         camera={{
-          position: [
-            0,
-            CAMERA_MIN_DISTANCE * ISO_DIR_Y,
-            CAMERA_MIN_DISTANCE * ISO_DIR_Z,
-          ],
-          fov: CAMERA_FOV,
+          position: [0, 8.6, 9.0],
+          fov: 36,
           near: 0.1,
-          far: 160,
+          far: 100,
         }}
         gl={{
           antialias: true,
@@ -213,70 +204,72 @@ export const Board3DScene: React.FC<Board3DSceneProps> = ({
 
         {/* Soft Natural Ground Contact Shadows */}
         <ContactShadows
-          position={[0, -0.52, 0]}
+          position={[0, -0.24, 0]}
           opacity={0.44}
-          scale={28}
+          scale={14}
           blur={2.2}
-          far={5.5}
+          far={3.5}
           color="#4A321C"
         />
 
         <Suspense fallback={null}>
-          {/* Vintage Illustrated World-Map Tabletop + Miniature Peripheral Diorama */}
-          <MiniatureWorld3D />
+          <group scale={WORLD_SCALE}>
+            {/* Vintage Illustrated World-Map Tabletop + Miniature Peripheral Diorama */}
+            <MiniatureWorld3D />
 
-          {/* 32-Tile 9x9 Diamond Miniature Board */}
-          <group rotation={[0, -Math.PI / 4, 0]}>
-            <BoardMesh
-              mapId={state.mapId}
-              tiles={state.tiles}
-              properties={state.properties}
-              players={state.players}
-              turnNumber={state.turnNumber}
-              activeTileId={activeTileId}
-              worldCupTileId={state.worldCupTileId}
-              travelMode={travelMode}
-              worldCupMode={worldCupMode}
-              worldCupOwnerId={worldCupOwnerId}
-              onSelectTile={onSelectTile}
-            />
+            {/* 32-Tile 9x9 Diamond Miniature Board */}
+            <group rotation={[0, -Math.PI / 4, 0]}>
+              <BoardMesh
+                mapId={state.mapId}
+                tiles={state.tiles}
+                properties={state.properties}
+                players={state.players}
+                turnNumber={state.turnNumber}
+                activeTileId={activeTileId}
+                worldCupTileId={state.worldCupTileId}
+                travelMode={travelMode}
+                worldCupMode={worldCupMode}
+                worldCupOwnerId={worldCupOwnerId}
+                onSelectTile={onSelectTile}
+              />
 
-            {activePlayers.map((player) => {
-              const sameTile = activePlayers.filter(
-                (other) => other.position === player.position,
-              );
-              const slotIndex = sameTile.findIndex((o) => o.id === player.id);
-              return (
-                <Character3D
-                  key={player.id}
-                  player={player}
-                  slotIndex={slotIndex}
-                  slotCount={sameTile.length}
-                  isCurrentTurn={currentPlayer?.id === player.id}
-                  botSpeed={botSpeed}
-                />
-              );
-            })}
+              {activePlayers.map((player) => {
+                const sameTile = activePlayers.filter(
+                  (other) => other.position === player.position,
+                );
+                const slotIndex = sameTile.findIndex((o) => o.id === player.id);
+                return (
+                  <Character3D
+                    key={player.id}
+                    player={player}
+                    slotIndex={slotIndex}
+                    slotCount={sameTile.length}
+                    isCurrentTurn={currentPlayer?.id === player.id}
+                    botSpeed={botSpeed}
+                  />
+                );
+              })}
+            </group>
+
+            {/* 3D Stacked Cash Bundles outside the 4 corners */}
+            <CashStacks3D players={state.players} />
+
+            {/* 2 Glossy Toy 3D Dice inside center court */}
+            <group position={[0, 0.02, 0.05]}>
+              <Dice3D
+                values={state.dice}
+                rolling={state.turnPhase === 'rolling'}
+              />
+            </group>
+
+            {/* Joyful Sparkle Burst Particles on Dice Roll / Landmark Build */}
+            {!reducedMotion && (
+              <GameFeelParticles3D
+                pulseId={cameraPulse?.id ?? null}
+                pulseKind={cameraPulse?.kind ?? null}
+              />
+            )}
           </group>
-
-          {/* 3D Stacked Cash Bundles outside the 4 corners */}
-          <CashStacks3D players={state.players} />
-
-          {/* 2 Glossy Toy 3D Dice inside center court */}
-          <group position={[0, 0.02, 0.05]}>
-            <Dice3D
-              values={state.dice}
-              rolling={state.turnPhase === 'rolling'}
-            />
-          </group>
-
-          {/* Joyful Sparkle Burst Particles on Dice Roll / Landmark Build */}
-          {!reducedMotion && (
-            <GameFeelParticles3D
-              pulseId={cameraPulse?.id ?? null}
-              pulseKind={cameraPulse?.kind ?? null}
-            />
-          )}
         </Suspense>
 
         <ResponsiveCamera pulse={cameraPulse} reducedMotion={reducedMotion} />
