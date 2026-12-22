@@ -201,4 +201,6 @@ export interface GameState {
   winnerId: string | null;
   winnerReason: VictoryReason | null;
   turnNumber: number;
+  /** Unique match session identifier — increments/changes on every new match or rematch */
+  matchId?: string;
 }

@@ -37,6 +37,8 @@ export interface RoomSnapshot {
   status: RoomStatus;
   seats: RoomSeat[];
   version: number;
+  /** Host wall-clock epoch ms when this snapshot was produced (for cross-screen animation sync) */
+  updatedAt?: number;
   gameState: GameState | null;
 }
 
@@ -55,6 +57,12 @@ export type PlayerIntent =
   | { type: 'select_boost'; tileId: number }
   | { type: 'select_travel'; tileId: number }
   | { type: 'sell_property'; tileId: number }
+  | {
+      type: 'SELL_ASSET';
+      tileIndex: number;
+      levelsToSell: number;
+      sellLand: boolean;
+    }
   | { type: 'resolve_debt' }
   | { type: 'declare_bankrupt' }
   | { type: 'propose_trade'; offer: TradeOffer }

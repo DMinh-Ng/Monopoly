@@ -16,8 +16,8 @@ import {
   RoomSummary,
 } from '../types/multiplayer';
 import {
+  botChooseAssetToSell,
   botChooseHighlightTile,
-  botChoosePropertyToSell,
   botChooseTravelTarget,
   botDecideBuyout,
   botDecideInitialPurchase,
@@ -41,6 +41,7 @@ import {
   getOwnedTiles,
   getUpgradeOptions,
   GO_BONUS,
+  isFirstTurnJailSkipped,
   isPurchasable,
   JAIL_FINE,
   JAIL_TILE,
@@ -49,6 +50,7 @@ import {
   MAX_JAIL_TURNS,
   rollDicePair,
   sellProperty,
+  sellPropertyLevels,
   STARTING_CASH,
 } from './rules';
 
@@ -99,6 +101,7 @@ function bumpRoom(room: RoomSnapshot, next: Partial<RoomSnapshot>): RoomSnapshot
     ...room,
     ...next,
     version: room.version + 1,
+    updatedAt: Date.now(),
   };
 }
 
@@ -130,6 +133,7 @@ export function createRoomState(params: {
     botPersonality: params.botPersonality,
     status: 'waiting',
     version: 1,
+    updatedAt: Date.now(),
     gameState: null,
     seats: [
       {
@@ -342,6 +346,7 @@ export function leaveRoomState(
 export function startRoomMatch(
   room: RoomSnapshot,
   requesterId: string,
+  fixedFirstPlayerIndex?: number,
 ): ActionResult {
   const requester = room.seats.find((s) => s.playerId === requesterId);
   if (!requester?.isHost) {
@@ -383,12 +388,20 @@ export function startRoomMatch(
     bankrupt: false,
   }));
 
+  const firstPlayerIndex =
+    typeof fixedFirstPlayerIndex === 'number' &&
+    fixedFirstPlayerIndex >= 0 &&
+    fixedFirstPlayerIndex < players.length
+      ? fixedFirstPlayerIndex
+      : Math.floor(Math.random() * players.length);
+  const firstPlayer = players[firstPlayerIndex];
+
   const gameState: GameState = {
     mapId: room.mapId,
     tiles,
     properties: createInitialProperties(tiles),
     players,
-    currentPlayerIndex: 0,
+    currentPlayerIndex: firstPlayerIndex,
     turnPhase: 'await_roll',
     dice: [5, 2],
     consecutiveDoubles: 0,
@@ -404,13 +417,14 @@ export function startRoomMatch(
     logs: [
       {
         id: makeId('log'),
-        text: `Phòng ${room.roomCode} · ${MAPS[room.mapId].name} bắt đầu!`,
+        text: `${firstPlayer.name} đi trước!`,
         tone: 'highlight',
       },
     ],
     winnerId: null,
     winnerReason: null,
     turnNumber: 1,
+    matchId: makeId('match'),
   };
 
   return {
@@ -451,37 +465,25 @@ function applyVictory(state: GameState): GameState {
 function executeBankruptcyPure(
   state: GameState,
   bankruptId: string,
-  creditorId: string | null,
+  _creditorId: string | null,
   reason: string,
 ): GameState {
   const bankruptPlayer = state.players.find((p) => p.id === bankruptId);
   if (!bankruptPlayer || bankruptPlayer.bankrupt) return state;
 
-  const creditor = creditorId
-    ? state.players.find((p) => p.id === creditorId && !p.bankrupt)
-    : null;
-
   const nextProperties: Record<number, PropertyState> = { ...state.properties };
   let nextWorldCup = state.worldCupTileId;
 
+  // On bankruptcy, sell/return all properties & houses back to bank (never transfer to creditor)
   for (const key of Object.keys(nextProperties)) {
     const tileId = Number(key);
     const prop = nextProperties[tileId];
     if (prop.ownerId === bankruptId) {
-      if (creditor) {
-        nextProperties[tileId] = {
-          ownerId: creditor.id,
-          houses: prop.houses,
-          rentBoost: prop.rentBoost ?? 1,
-        };
-      } else {
-        nextProperties[tileId] = { ownerId: null, houses: 0, rentBoost: 1 };
-        if (nextWorldCup === tileId) nextWorldCup = null;
-      }
+      nextProperties[tileId] = { ownerId: null, houses: 0, rentBoost: 1 };
+      if (nextWorldCup === tileId) nextWorldCup = null;
     }
   }
 
-  const remainingPositiveCash = Math.max(0, bankruptPlayer.cash);
   const nextPlayers = state.players.map((p) => {
     if (p.id === bankruptId) {
       return {
@@ -491,13 +493,6 @@ function executeBankruptcyPure(
         inJail: false,
         pendingTravel: false,
         bankrupt: true,
-      };
-    }
-    if (creditor && p.id === creditor.id) {
-      return {
-        ...p,
-        cash: p.cash + remainingPositiveCash,
-        jailFreeCards: p.jailFreeCards + bankruptPlayer.jailFreeCards,
       };
     }
     return p;
@@ -611,16 +606,15 @@ function handleNegativeCashPure(
       state.properties,
       state.players,
       state.worldCupTileId,
-      botChoosePropertyToSell,
+      botChooseAssetToSell,
     );
     let logs = state.logs;
     for (const s of liq.soldTiles) {
       const name = state.tiles[s.tileId]?.shortName ?? `Ô ${s.tileId}`;
-      logs = prependLog(
-        logs,
-        `${player.name} bán ${name} (+${formatMoney(s.refund)})`,
-        'neutral',
-      );
+      const label = s.soldLand
+        ? `${player.name} bán ${name} (+${formatMoney(s.refund)})`
+        : `${player.name} hạ ${s.soldLevels} nhà tại ${name} (+${formatMoney(s.refund)})`;
+      logs = prependLog(logs, label, 'neutral');
     }
     const afterLiq: GameState = {
       ...state,
@@ -647,8 +641,18 @@ function resolveLandingPure(state: GameState, playerId: string, tileId: number):
   const tile = state.tiles[tileId];
   if (!player || !tile || player.bankrupt) return settleAfterAction(state);
 
-  // 1. Tile 8 Hoang Đảo
+  // 1. Tile 8 Hoang Đảo — skipped on turn 1 (not trapped), traps normally from turn 2+
   if (tile.type === 'jail') {
+    if (isFirstTurnJailSkipped(state.turnNumber)) {
+      return settleAfterAction({
+        ...state,
+        logs: prependLog(
+          state.logs,
+          `${player.name} ghé Hoang Đảo (lượt 1 miễn nhốt)!`,
+          'positive',
+        ),
+      });
+    }
     return settleAfterAction({
       ...state,
       consecutiveDoubles: 0,
@@ -895,6 +899,7 @@ export function applyPlayerIntent(
   // Debt resolution belongs to debt.playerId; every other turn intent requires active turn player
   if (
     intent.type === 'sell_property' ||
+    intent.type === 'SELL_ASSET' ||
     intent.type === 'resolve_debt' ||
     intent.type === 'declare_bankrupt'
   ) {
@@ -1450,6 +1455,36 @@ export function applyPlayerIntent(
           `${actor.name} bán ${tileName} (+${formatMoney(res.refund)})`,
           'positive',
         ),
+      });
+    }
+
+    case 'SELL_ASSET': {
+      const res = sellPropertyLevels(
+        intent.tileIndex,
+        playerId,
+        {
+          levelsToSell: intent.levelsToSell,
+          sellLand: intent.sellLand,
+        },
+        state.tiles,
+        state.properties,
+        state.players,
+        state.worldCupTileId,
+      );
+      if (!res.sold) {
+        return { ok: false, code: 'CANNOT_SELL', message: 'Không thể bán tài sản này.', room };
+      }
+      const tileName =
+        state.tiles[intent.tileIndex]?.shortName ?? `Ô ${intent.tileIndex}`;
+      const logMsg = res.soldLand
+        ? `${actor.name} bán đứt ${tileName} (+${formatMoney(res.refund)})`
+        : `${actor.name} bán ${res.soldLevels} nhà tại ${tileName} (+${formatMoney(res.refund)})`;
+      return commit({
+        ...state,
+        properties: res.properties,
+        players: res.players,
+        worldCupTileId: res.worldCupTileId,
+        logs: prependLog(state.logs, logMsg, 'positive'),
       });
     }
 

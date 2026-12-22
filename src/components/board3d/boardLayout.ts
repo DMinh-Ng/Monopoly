@@ -24,7 +24,8 @@ export interface TileTransform {
 const EDGE_COORD = (7 * TILE_WIDTH) / 2 + CORNER_SIZE / 2; // 4.96
 
 export function getTileTransform(tileId: number): TileTransform {
-  if (tileId === 0) {
+  const normalizedId = ((Math.floor(tileId) % 32) + 32) % 32;
+  if (normalizedId === 0) {
     return {
       id: 0,
       x: EDGE_COORD,
@@ -35,10 +36,10 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'corner',
     };
   }
-  if (tileId >= 1 && tileId <= 7) {
+  if (normalizedId >= 1 && normalizedId <= 7) {
     return {
-      id: tileId,
-      x: (4 - tileId) * TILE_WIDTH,
+      id: normalizedId,
+      x: (4 - normalizedId) * TILE_WIDTH,
       z: EDGE_COORD,
       width: TILE_WIDTH,
       depth: TILE_DEPTH,
@@ -46,7 +47,7 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'bottom',
     };
   }
-  if (tileId === 8) {
+  if (normalizedId === 8) {
     return {
       id: 8,
       x: -EDGE_COORD,
@@ -57,10 +58,10 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'corner',
     };
   }
-  if (tileId >= 9 && tileId <= 15) {
-    const k = tileId - 8;
+  if (normalizedId >= 9 && normalizedId <= 15) {
+    const k = normalizedId - 8;
     return {
-      id: tileId,
+      id: normalizedId,
       x: -EDGE_COORD,
       z: (4 - k) * TILE_WIDTH,
       width: TILE_WIDTH,
@@ -69,7 +70,7 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'left',
     };
   }
-  if (tileId === 16) {
+  if (normalizedId === 16) {
     return {
       id: 16,
       x: -EDGE_COORD,
@@ -80,10 +81,10 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'corner',
     };
   }
-  if (tileId >= 17 && tileId <= 23) {
-    const k = tileId - 16;
+  if (normalizedId >= 17 && normalizedId <= 23) {
+    const k = normalizedId - 16;
     return {
-      id: tileId,
+      id: normalizedId,
       x: (k - 4) * TILE_WIDTH,
       z: -EDGE_COORD,
       width: TILE_WIDTH,
@@ -92,7 +93,7 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'top',
     };
   }
-  if (tileId === 24) {
+  if (normalizedId === 24) {
     return {
       id: 24,
       x: EDGE_COORD,
@@ -103,9 +104,9 @@ export function getTileTransform(tileId: number): TileTransform {
       side: 'corner',
     };
   }
-  const k = tileId - 24;
+  const k = normalizedId - 24;
   return {
-    id: tileId,
+    id: normalizedId,
     x: EDGE_COORD,
     z: (k - 4) * TILE_WIDTH,
     width: TILE_WIDTH,
@@ -113,6 +114,12 @@ export function getTileTransform(tileId: number): TileTransform {
     rotY: Math.PI / 2,
     side: 'right',
   };
+}
+
+/** Exact tile center coordinates [x, z] in local board space */
+export function getTilePosition(tileId: number): [number, number] {
+  const tf = getTileTransform(tileId);
+  return [tf.x, tf.z];
 }
 
 export function localToWorldOffset(
@@ -133,32 +140,33 @@ export function getTokenWorldPosition(
   const tf = getTileTransform(tileId);
 
   if (tf.side === 'corner') {
-    if (slotCount <= 1) return [tf.x + 0.12, tf.z + 0.12];
+    if (slotCount <= 1) return [tf.x, tf.z];
     const cornerGrid: [number, number][] = [
-      [-0.36, -0.34],
-      [0.38, -0.34],
-      [-0.36, 0.38],
-      [0.38, 0.38],
+      [-0.32, -0.3],
+      [0.32, -0.3],
+      [-0.32, 0.32],
+      [0.32, 0.32],
     ];
     const [ox, oz] = cornerGrid[slotIndex % 4];
     return [tf.x + ox, tf.z + oz];
   }
 
-  // Place characters neatly toward outer front edge so center city name & buildings stay readable
+  // Place characters squarely inside the tile's camera-facing half (never overhanging the outer grass rim!)
+  const zSign = tf.side === 'left' || tf.side === 'top' ? -1 : 1;
   let lx = 0;
-  let lz = 0.36;
+  let lz = 0.18 * zSign;
   if (slotCount === 2) {
     const pair: [number, number][] = [
-      [-0.29, 0.36],
-      [0.29, 0.36],
+      [-0.27, 0.2 * zSign],
+      [0.27, 0.2 * zSign],
     ];
     [lx, lz] = pair[slotIndex % 2];
   } else if (slotCount >= 3) {
     const quad: [number, number][] = [
-      [-0.28, 0.14],
-      [0.28, 0.14],
-      [-0.28, 0.48],
-      [0.28, 0.48],
+      [-0.26, 0.04 * zSign],
+      [0.26, 0.04 * zSign],
+      [-0.26, 0.34 * zSign],
+      [0.26, 0.34 * zSign],
     ];
     [lx, lz] = quad[slotIndex % 4];
   }

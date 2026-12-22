@@ -5,10 +5,23 @@ import * as THREE from 'three';
 interface Building3DProps {
   /** 0 = none, 1..3 = toy houses/buildings, 4 = Iconic Miniature Landmark (Kỳ Quan) */
   houses: number;
+  tileId: number;
   tileName: string;
   ownerColor?: string;
   stripZ: number;
   baseY: number;
+}
+
+/**
+ * Ensures every house (level 1-3) and landmark (level 4) facade (+Z) on all 4 edges
+ * (0..7 bottom, 8..15 left, 16..23 top, 24..31 right) faces uniformly toward the viewer/front
+ * and stands cleanly on the rear edge behind the tile's city name.
+ */
+function getBuildingFacingRotY(tileId: number): number {
+  if ((tileId >= 9 && tileId <= 15) || (tileId >= 17 && tileId <= 23)) {
+    return Math.PI;
+  }
+  return 0;
 }
 
 type LandmarkType =
@@ -81,17 +94,20 @@ const ToyHouseMesh: React.FC<{
   baseY: number;
 }> = ({ tier, ownerColor, x, z, baseY }) => {
   const groupRef = useRef<THREE.Group>(null);
-  const tRef = useRef(0);
+  const mountedAtRef = useRef<number>(performance.now());
+  const settledRef = useRef(false);
 
-  useFrame((_, rawDelta) => {
-    if (!groupRef.current) return;
-    if (tRef.current < 1) {
-      tRef.current = Math.min(1, tRef.current + Math.min(rawDelta, 0.05) * 4.5);
-      const p = tRef.current;
-      const s = 1 + Math.sin(p * Math.PI * 1.4) * (1 - p) * 0.35;
-      const finalS = p < 0.25 ? (p / 0.25) * 1.08 : s;
-      groupRef.current.scale.set(finalS, finalS, finalS);
+  useFrame(() => {
+    if (!groupRef.current || settledRef.current) return;
+    const p = Math.min(1, Math.max(0, (performance.now() - mountedAtRef.current) / 222));
+    if (p >= 1) {
+      settledRef.current = true;
+      groupRef.current.scale.set(1, 1, 1);
+      return;
     }
+    const s = 1 + Math.sin(p * Math.PI * 1.4) * (1 - p) * 0.35;
+    const finalS = p < 0.25 ? (p / 0.25) * 1.08 : s;
+    groupRef.current.scale.set(finalS, finalS, finalS);
   });
 
   const wallColor =
@@ -104,10 +120,14 @@ const ToyHouseMesh: React.FC<{
 
   return (
     <group ref={groupRef} position={[x, baseY, z]}>
-      {/* Sculpted foundation plinth */}
-      <mesh position={[0, 0.02, 0]} receiveShadow>
-        <boxGeometry args={[bodyW + 0.04, 0.04, bodyW + 0.04]} />
-        <meshStandardMaterial color="#D6C7B2" roughness={0.7} />
+      {/* Sculpted owner-synced foundation plinth with crisp white separator */}
+      <mesh position={[0, 0.014, 0]} receiveShadow>
+        <boxGeometry args={[bodyW + 0.06, 0.028, bodyW + 0.06]} />
+        <meshStandardMaterial color={roofColor} roughness={0.35} />
+      </mesh>
+      <mesh position={[0, 0.034, 0]} receiveShadow>
+        <boxGeometry args={[bodyW + 0.04, 0.014, bodyW + 0.04]} />
+        <meshStandardMaterial color="#FFFFFF" roughness={0.35} />
       </mesh>
       {/* House walls */}
       <mesh position={[0, 0.04 + bodyH / 2, 0]} castShadow receiveShadow>
@@ -175,17 +195,22 @@ const LandmarkModel: React.FC<{
 }> = ({ type, ownerColor = '#22C55E', z, baseY }) => {
   const groupRef = useRef<THREE.Group>(null);
   const starRef = useRef<THREE.Mesh>(null);
-  const tRef = useRef(0);
+  const mountedAtRef = useRef<number>(performance.now());
+  const settledRef = useRef(false);
   const BASE_SCALE = 1.26;
 
   useFrame((state, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    if (groupRef.current && tRef.current < 1) {
-      tRef.current = Math.min(1, tRef.current + delta * 3.8);
-      const p = tRef.current;
-      const overshoot = 1 + Math.sin(p * Math.PI * 1.5) * (1 - p) * 0.28;
-      const s = (p < 0.2 ? (p / 0.2) * 1.05 : overshoot) * BASE_SCALE;
-      groupRef.current.scale.set(s, s, s);
+    if (groupRef.current && !settledRef.current) {
+      const p = Math.min(1, Math.max(0, (performance.now() - mountedAtRef.current) / 263));
+      if (p >= 1) {
+        settledRef.current = true;
+        groupRef.current.scale.set(BASE_SCALE, BASE_SCALE, BASE_SCALE);
+      } else {
+        const overshoot = 1 + Math.sin(p * Math.PI * 1.5) * (1 - p) * 0.28;
+        const s = (p < 0.2 ? (p / 0.2) * 1.05 : overshoot) * BASE_SCALE;
+        groupRef.current.scale.set(s, s, s);
+      }
     }
     if (starRef.current) {
       starRef.current.rotation.y += delta * 1.6;
@@ -196,13 +221,17 @@ const LandmarkModel: React.FC<{
 
   return (
     <group ref={groupRef} position={[0, baseY, z]} scale={[BASE_SCALE, BASE_SCALE, BASE_SCALE]}>
-      {/* Sculpted Cream Marble & Gold Heritage Plinth */}
-      <mesh position={[0, 0.025, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.68, 0.05, 0.4]} />
-        <meshStandardMaterial color="#F5E6CC" roughness={0.48} />
+      {/* Sculpted Owner-Synced Heritage Plinth with crisp white trim */}
+      <mesh position={[0, 0.024, 0]} castShadow receiveShadow>
+        <boxGeometry args={[0.7, 0.048, 0.42]} />
+        <meshStandardMaterial color={ownerColor} roughness={0.34} />
       </mesh>
-      <mesh position={[0, 0.056, 0]} receiveShadow>
-        <boxGeometry args={[0.62, 0.022, 0.34]} />
+      <mesh position={[0, 0.052, 0]} receiveShadow>
+        <boxGeometry args={[0.66, 0.014, 0.38]} />
+        <meshStandardMaterial color="#FFFFFF" roughness={0.3} />
+      </mesh>
+      <mesh position={[0, 0.062, 0]} receiveShadow>
+        <boxGeometry args={[0.62, 0.014, 0.34]} />
         <meshStandardMaterial color="#D99B26" metalness={0.5} roughness={0.3} />
       </mesh>
 
@@ -931,6 +960,7 @@ const LandmarkModel: React.FC<{
 
 export const Building3D: React.FC<Building3DProps> = ({
   houses,
+  tileId,
   tileName,
   ownerColor,
   stripZ,
@@ -938,14 +968,18 @@ export const Building3D: React.FC<Building3DProps> = ({
 }) => {
   if (houses <= 0) return null;
 
+  const facingRotY = getBuildingFacingRotY(tileId);
+
   if (houses >= 4) {
     return (
-      <LandmarkModel
-        type={pickLandmarkType(tileName)}
-        ownerColor={ownerColor}
-        z={stripZ}
-        baseY={baseY}
-      />
+      <group rotation={[0, facingRotY, 0]}>
+        <LandmarkModel
+          type={pickLandmarkType(tileName)}
+          ownerColor={ownerColor}
+          z={stripZ}
+          baseY={baseY}
+        />
+      </group>
     );
   }
 
@@ -953,7 +987,7 @@ export const Building3D: React.FC<Building3DProps> = ({
   const startX = -((houses - 1) * spacing) / 2;
 
   return (
-    <group>
+    <group rotation={[0, facingRotY, 0]}>
       {Array.from({ length: houses }).map((_, idx) => (
         <ToyHouseMesh
           key={idx}

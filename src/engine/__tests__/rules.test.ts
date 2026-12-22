@@ -13,6 +13,7 @@ import {
   canBuyoutTile,
   canInitialPurchase,
   canSellProperty,
+  canUpgradeToLandmark,
   checkVictory,
   createInitialProperties,
   formatMoney,
@@ -22,6 +23,8 @@ import {
   getInitialPurchaseCost,
   getLevelBuildCost,
   getMaxInitialHouses,
+  getSellAssetOptions,
+  getSellLevelsRefund,
   getSellPropertyRefund,
   getTileRentMultiplier,
   getTotalBuildCost,
@@ -32,8 +35,10 @@ import {
   LANDMARK_LEVEL,
   liquidateToPayDebt,
   sellProperty,
+  sellPropertyLevels,
   STARTING_CASH,
 } from '../rules';
+import { botChooseAssetToSell } from '../botAI';
 
 function makePlayer(
   id: string,
@@ -66,6 +71,9 @@ describe('360mobi 32-Tile Board & 10M Economy', () => {
     expect(formatMoney(1000)).toBe('1M');
     expect(formatMoney(1100)).toBe('1M1');
     expect(formatMoney(2500)).toBe('2M5');
+    expect(formatMoney(63420)).toBe('63M420');
+    expect(formatMoney(2355)).toBe('2M355');
+    expect(formatMoney(1050)).toBe('1M050');
     expect(formatMoney(10000)).toBe('10M');
     expect(formatMoney(-800)).toBe('-800K');
     expect(formatMoney(-1500)).toBe('-1M5');
@@ -229,16 +237,25 @@ describe('360mobi 32-Tile Board & 10M Economy', () => {
     ]);
     expect(getUpgradeOptions(hanoi, 2, STARTING_CASH, 0)).toEqual([]);
 
-    // Lap 2+ (passStartCount >= 1): IMMEDIATELY unlocks Level 3 & direct upgrade to Kỳ Quan
+    // Lap 2+ (passStartCount >= 1): unlocks Level 3, but Kỳ Quan STRICTLY requires 3 existing houses!
     expect(getMaxInitialHouses(1)).toBe(3);
     expect(isFullBuildUnlocked(1)).toBe(true);
     expect(canInitialPurchase(hanoi, 3, STARTING_CASH, 1)).toBe(true);
     expect(canInitialPurchase(hanoi, 4, STARTING_CASH, 1)).toBe(false);
 
-    // From 2 houses on Lap 2 (passStartCount = 1) -> Level 3 (2000K) or Kỳ Quan (2000 + 2000 = 4000K)
+    // Cannot skip directly from 0, 1, or 2 houses straight to Kỳ Quan even in Lap 2+
+    expect(canUpgradeToLandmark(hanoi, 0, STARTING_CASH, 1)).toBe(false);
+    expect(canUpgradeToLandmark(hanoi, 1, STARTING_CASH, 1)).toBe(false);
+    expect(canUpgradeToLandmark(hanoi, 2, STARTING_CASH, 1)).toBe(false);
     expect(getUpgradeOptions(hanoi, 2, STARTING_CASH, 1)).toEqual([
       { targetHouses: 3, cost: 2000, isLandmark: false },
-      { targetHouses: 4, cost: 4000, isLandmark: true },
+    ]);
+
+    // With 3 houses already built in Lap 2+, Kỳ Quan IS unlocked (cost = 2000K)
+    expect(canUpgradeToLandmark(hanoi, 3, STARTING_CASH, 1)).toBe(true);
+    expect(canUpgradeToLandmark(hanoi, 3, STARTING_CASH, 0)).toBe(false);
+    expect(getUpgradeOptions(hanoi, 3, STARTING_CASH, 1)).toEqual([
+      { targetHouses: 4, cost: 2000, isLandmark: true },
     ]);
     expect(getBuildCostBetween(hanoi, 1, 4)).toBe(5200); // 1200 + 2000 + 2000
   });
@@ -359,58 +376,127 @@ describe('360mobi 32-Tile Board & 10M Economy', () => {
     });
   });
 
-  it('sells properties outright for 50% total invested refund, resets tile to empty unowned land, and liquidates debt automatically', () => {
+  it('supports flexible selling (downgrade house levels keeping land OR sell land outright) and downgrade-first debt liquidation', () => {
     const tiles = MAP_VN_TILES;
     const props = createInitialProperties(tiles);
     const hanoi = tiles[29]; // price 1000, buildCosts [400, 1200, 2000, 2000]
-    const bacLieu = tiles[1]; // price 260
+    const bacLieu = tiles[1]; // price 260, buildCosts [100, 310, 520, 520]
 
-    // Player 1 owns Hà Nội with 2 houses + Triển Lãm + Đội Giá x2, and Bạc Liêu (0 houses)
-    props[29] = { ownerId: 'p1', houses: 2, rentBoost: 2 };
-    props[1] = { ownerId: 'p1', houses: 0, rentBoost: 1 };
+    // 1. Selling house levels while retaining land ownership & multipliers
+    // Player 1 owns Hà Nội with Kỳ Quan (4) + Triển Lãm + Đội Giá x2
+    props[29] = { ownerId: 'p1', houses: LANDMARK_LEVEL, rentBoost: 2 };
     const players = [makePlayer('p1', 1000), makePlayer('p2', 5000)];
 
-    // Refund on Hà Nội (2 houses) = 50% * (1000 + 400 + 1200) = 1300K
     expect(canSellProperty('p1', 29, tiles, props)).toBe(true);
     expect(canSellProperty('p2', 29, tiles, props)).toBe(false);
-    expect(getSellPropertyRefund(hanoi, 2)).toBe(1300);
 
-    const soldRes = sellProperty(29, 'p1', tiles, props, players, 29);
-    expect(soldRes.sold).toBe(true);
-    expect(soldRes.refund).toBe(1300);
-    // Tile 29 is completely reset to empty unowned land + boosts & World Cup cleared
-    expect(soldRes.properties[29]).toEqual({
+    // Quick options for Kỳ Quan (4): -1, -2, -3, -4 levels + sell all (5 options) — 100% refund
+    const opts = getSellAssetOptions(hanoi, LANDMARK_LEVEL);
+    expect(opts).toHaveLength(5);
+    expect(opts[0]).toMatchObject({ levelsToSell: 1, sellLand: false, refund: 2000 }); // 100% of 2000
+    expect(opts[1]).toMatchObject({ levelsToSell: 2, sellLand: false, refund: 4000 }); // 100% of (2000+2000)
+    expect(opts[4]).toMatchObject({ sellLand: true, refund: 6600 }); // 100% of (1000+5600)
+
+    // Downgrade 1 level: Kỳ Quan (4) -> 3 houses (+2000K), still owned by p1 with rentBoost=2 & worldCup=29
+    const down1 = sellPropertyLevels(
+      29,
+      'p1',
+      { levelsToSell: 1, sellLand: false },
+      tiles,
+      props,
+      players,
+      29,
+    );
+    expect(down1.sold).toBe(true);
+    expect(down1.soldLand).toBe(false);
+    expect(down1.soldLevels).toBe(1);
+    expect(down1.refund).toBe(2000);
+    expect(down1.properties[29]).toEqual({ ownerId: 'p1', houses: 3, rentBoost: 2 });
+    expect(down1.worldCupTileId).toBe(29);
+    expect(down1.players.find((p) => p.id === 'p1')?.cash).toBe(3000);
+
+    // Downgrade 2 more levels: 3 houses -> 1 house (sold level 3=2000 + level 2=1200 => 100% = 3200K)
+    expect(
+      getSellLevelsRefund(hanoi, 3, { levelsToSell: 2, sellLand: false }),
+    ).toBe(3200);
+    const down2 = sellPropertyLevels(
+      29,
+      'p1',
+      { levelsToSell: 2, sellLand: false },
+      tiles,
+      down1.properties,
+      down1.players,
+      down1.worldCupTileId,
+    );
+    expect(down2.sold).toBe(true);
+    expect(down2.refund).toBe(3200);
+    expect(down2.properties[29]).toEqual({ ownerId: 'p1', houses: 1, rentBoost: 2 });
+    expect(down2.players.find((p) => p.id === 'p1')?.cash).toBe(6200);
+
+    // 2. Selling outright (land + remaining 1 house: 100% of (1000 + 400) = 1400K)
+    const soldAll = sellProperty(
+      29,
+      'p1',
+      tiles,
+      down2.properties,
+      down2.players,
+      down2.worldCupTileId,
+    );
+    expect(soldAll.sold).toBe(true);
+    expect(soldAll.soldLand).toBe(true);
+    expect(soldAll.refund).toBe(1400);
+    expect(soldAll.properties[29]).toEqual({
       ownerId: null,
       houses: 0,
       rentBoost: 1,
     });
-    expect(soldRes.worldCupTileId).toBeNull();
-    expect(soldRes.players.find((p) => p.id === 'p1')?.cash).toBe(2300);
+    expect(soldAll.worldCupTileId).toBeNull();
+    expect(soldAll.players.find((p) => p.id === 'p1')?.cash).toBe(7600);
     // Anyone can now buy tile 29 again as fresh empty land!
     expect(canInitialPurchase(hanoi, 0, 1000, 0)).toBe(true);
 
-    // Debt liquidation: Bot owes -100K and owns Bạc Liêu (refund 130K) + Hà Nội (refund 1300K)
+    // 3. Bot Debt Liquidation: prioritizes downgrading houses on least-valuable tile BEFORE selling land!
     const debtProps = createInitialProperties(tiles);
-    debtProps[1] = { ownerId: 'p2', houses: 0, rentBoost: 1 };
-    debtProps[29] = { ownerId: 'p2', houses: 2, rentBoost: 1 };
+    debtProps[1] = { ownerId: 'p2', houses: 2, rentBoost: 1 }; // Bạc Liêu (cheaper, 2 houses: lvl2=310 -> 100%=310, lvl1=100 -> 100%=100)
+    debtProps[29] = { ownerId: 'p2', houses: 2, rentBoost: 1 }; // Hà Nội (expensive)
     const debtPlayers = [makePlayer('p1', 5000), makePlayer('p2', -100)];
     expect(calculateMaxLiquidatableCash(debtPlayers[1], tiles, debtProps)).toBe(
-      -100 + getSellPropertyRefund(bacLieu, 0) + getSellPropertyRefund(hanoi, 2),
+      -100 + getSellPropertyRefund(bacLieu, 2) + getSellPropertyRefund(hanoi, 2),
     );
 
-    const liq = liquidateToPayDebt('p2', tiles, debtProps, debtPlayers, null);
-    // Should sell cheapest tile first (Bạc Liêu, +130K -> cash +30K) and keep Hà Nội!
+    const liq = liquidateToPayDebt(
+      'p2',
+      tiles,
+      debtProps,
+      debtPlayers,
+      null,
+      botChooseAssetToSell,
+    );
+    // Should downgrade 1 house on Bạc Liêu (+310K -> cash +210K) and KEEP owning both tiles!
     expect(liq.stillInDebt).toBe(false);
-    expect(liq.soldTiles).toEqual([{ tileId: 1, refund: 130 }]);
-    expect(liq.properties[1].ownerId).toBeNull();
+    expect(liq.soldTiles).toEqual([
+      { tileId: 1, refund: 310, soldLevels: 1, soldLand: false },
+    ]);
+    expect(liq.properties[1].ownerId).toBe('p2');
+    expect(liq.properties[1].houses).toBe(1);
     expect(liq.properties[29].ownerId).toBe('p2');
-    expect(liq.players.find((p) => p.id === 'p2')?.cash).toBe(30);
+    expect(liq.properties[29].houses).toBe(2);
+    expect(liq.players.find((p) => p.id === 'p2')?.cash).toBe(210);
 
-    // Unrecoverable debt: Bot owes -5000K -> sells all properties and stillInDebt === true (bankrupt)
+    // 4. Heavy debt: sells all houses first, THEN sells land outright, and stillInDebt === true if unrecoverable
     const doomPlayers = [makePlayer('p1', 5000), makePlayer('p2', -5000)];
-    const doomLiq = liquidateToPayDebt('p2', tiles, debtProps, doomPlayers, null);
+    const doomLiq = liquidateToPayDebt(
+      'p2',
+      tiles,
+      debtProps,
+      doomPlayers,
+      null,
+      botChooseAssetToSell,
+    );
     expect(doomLiq.stillInDebt).toBe(true);
-    expect(doomLiq.soldTiles).toHaveLength(2);
+    // First 4 sales are house downgrades (soldLand: false), last 2 sales are full land sales (soldLand: true)
+    expect(doomLiq.soldTiles.slice(0, 4).every((s) => !s.soldLand)).toBe(true);
+    expect(doomLiq.soldTiles.slice(4).every((s) => s.soldLand)).toBe(true);
     expect(doomLiq.properties[1].ownerId).toBeNull();
     expect(doomLiq.properties[29].ownerId).toBeNull();
   });

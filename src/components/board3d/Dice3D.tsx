@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,6 +6,10 @@ import * as THREE from 'three';
 interface Dice3DProps {
   values: [number, number];
   rolling: boolean;
+  rollTriggerId?: number;
+  rollStartMs?: number;
+  throwerSeatIndex?: number;
+  botSpeed?: 1 | 2;
 }
 
 const DIE_SIZE = 0.92;
@@ -107,121 +111,304 @@ const FacePips: React.FC<{
 interface SingleDieProps {
   value: number;
   rolling: boolean;
+  rollTriggerId: number;
+  rollStartMs?: number;
+  throwOrigin: [number, number, number];
   restPos: [number, number, number];
   yaw: number;
   bodyColor: string;
   pipColor: string;
   spinSeed: number;
+  botSpeed: 1 | 2;
 }
 
 const SingleDie3D: React.FC<SingleDieProps> = ({
   value,
   rolling,
+  rollTriggerId,
+  rollStartMs,
+  throwOrigin,
   restPos,
   yaw,
   bodyColor,
   pipColor,
   spinSeed,
+  botSpeed,
 }) => {
   const meshGroupRef = useRef<THREE.Group>(null);
+  const rippleRef = useRef<THREE.Mesh>(null);
+  const rippleMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
   const targetQuat = useMemo(
     () => getTargetQuaternion(value, yaw),
     [value, yaw],
   );
-  const rollTimeRef = useRef(0);
-  const settleRef = useRef(1);
+
+  const throwRef = useRef({
+    active: false,
+    startMs: 0,
+    durationMs: 720,
+    startX: restPos[0],
+    startY: restPos[1],
+    startZ: restPos[2],
+    spinX: 0,
+    spinY: 0,
+    spinZ: 0,
+    rippleStartMs: null as number | null,
+  });
+
+  const lastTriggerRef = useRef<number>(rollTriggerId);
+  const wasRollingRef = useRef<boolean>(rolling);
+
+  useLayoutEffect(() => {
+    if (meshGroupRef.current) {
+      meshGroupRef.current.position.set(restPos[0], restPos[1], restPos[2]);
+      meshGroupRef.current.quaternion.copy(targetQuat);
+    }
+    // Initialize resting pose once on mount; useFrame owns position & quaternion thereafter
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    if (rolling) {
-      rollTimeRef.current = 0;
-      settleRef.current = 0;
-    } else {
-      settleRef.current = 0;
+    const triggerChanged =
+      rollTriggerId !== 0 && rollTriggerId !== lastTriggerRef.current;
+    const startedRolling = rolling && !wasRollingRef.current;
+
+    if (triggerChanged || startedRolling) {
+      const th = throwRef.current;
+      const now = performance.now();
+      const startMs = rollStartMs ?? now;
+      const durationMs = Math.max(220, ((0.58 + (spinSeed > 1 ? 0.05 : 0)) / botSpeed) * 1000);
+
+      if (now - startMs >= durationMs) {
+        // Throw already finished while tab was hidden — snap directly to final face!
+        th.active = false;
+        th.rippleStartMs = null;
+        if (meshGroupRef.current) {
+          meshGroupRef.current.position.set(restPos[0], restPos[1], restPos[2]);
+          meshGroupRef.current.quaternion.copy(targetQuat);
+        }
+      } else {
+        th.active = true;
+        th.startMs = startMs;
+        th.durationMs = durationMs;
+        th.startX = throwOrigin[0];
+        th.startY = throwOrigin[1];
+        th.startZ = throwOrigin[2];
+        th.spinX = 14 + spinSeed * 3.2;
+        th.spinY = 16 - spinSeed * 2.1;
+        th.spinZ = 12 + spinSeed * 2.4;
+        th.rippleStartMs = startMs + durationMs * 0.56;
+      }
     }
-  }, [rolling, value]);
+
+    lastTriggerRef.current = rollTriggerId;
+    wasRollingRef.current = rolling;
+  }, [rolling, rollTriggerId, rollStartMs, throwOrigin, spinSeed, botSpeed, restPos, targetQuat]);
 
   useFrame((_, rawDelta) => {
     const g = meshGroupRef.current;
     if (!g) return;
 
     const delta = Math.min(rawDelta, 0.05);
+    const now = performance.now();
+    const th = throwRef.current;
     const baseY = restPos[1];
 
-    if (rolling) {
-      rollTimeRef.current += delta;
-      const t = rollTimeRef.current;
-      const bounce = Math.abs(Math.sin(t * 7.6 + spinSeed)) * 2.05;
-      const wobbleX = Math.sin(t * 9.5 + spinSeed) * 0.28;
-      const wobbleZ = Math.cos(t * 8.5 + spinSeed) * 0.28;
-      g.position.set(restPos[0] + wobbleX, baseY + bounce, restPos[2] + wobbleZ);
-      g.rotation.x += delta * (12.0 + spinSeed * 2);
-      g.rotation.y += delta * (13.5 - spinSeed * 1.5);
-      g.rotation.z += delta * (10.0 + spinSeed);
-    } else {
-      settleRef.current = Math.min(1, settleRef.current + delta * 5.0);
-      const s = settleRef.current;
-      const miniBounce = s < 1 ? Math.sin(s * Math.PI) * 0.26 * (1 - s) : 0;
+    if (th.active) {
+      const elapsedSec = Math.max(0, (now - th.startMs) / 1000);
+      const t = Math.min(1, Math.max(0, (now - th.startMs) / Math.max(220, th.durationMs)));
 
-      const lerpAlpha = Math.min(1, delta * 12);
-      const yAlpha = Math.min(1, delta * 14);
+      if (t >= 1) {
+        // Snap cleanly to resting pose (handles returning from a hidden tab mid/post roll!)
+        th.active = false;
+        g.position.set(restPos[0], baseY, restPos[2]);
+        g.quaternion.copy(targetQuat);
+      } else if (t < 0.56) {
+        // Phase 1: High parabolic throw arc from outside the board into the lake center
+        const u = t / 0.56;
+        const bounce1X = THREE.MathUtils.lerp(th.startX, restPos[0], 0.8);
+        const bounce1Z = THREE.MathUtils.lerp(th.startZ, restPos[2], 0.8);
+        const x = THREE.MathUtils.lerp(th.startX, bounce1X, u);
+        const z = THREE.MathUtils.lerp(th.startZ, bounce1Z, u);
+        const y =
+          THREE.MathUtils.lerp(th.startY, baseY, u * u) +
+          Math.sin(u * Math.PI) * 2.35;
+
+        g.position.set(x, y, z);
+        g.rotation.set(
+          elapsedSec * th.spinX,
+          elapsedSec * th.spinY,
+          elapsedSec * th.spinZ,
+        );
+      } else if (t < 0.82) {
+        // Phase 2: First crisp bounce off the water court while tumbling
+        const u = (t - 0.56) / 0.26;
+        const bounce1X = THREE.MathUtils.lerp(th.startX, restPos[0], 0.8);
+        const bounce1Z = THREE.MathUtils.lerp(th.startZ, restPos[2], 0.8);
+        const bounce2X = THREE.MathUtils.lerp(th.startX, restPos[0], 0.96);
+        const bounce2Z = THREE.MathUtils.lerp(th.startZ, restPos[2], 0.96);
+        const x = THREE.MathUtils.lerp(bounce1X, bounce2X, u);
+        const z = THREE.MathUtils.lerp(bounce1Z, bounce2Z, u);
+        const y = baseY + Math.sin(u * Math.PI) * 0.92;
+
+        g.position.set(x, y, z);
+        if (rolling) {
+          g.rotation.x += delta * th.spinX * 0.55;
+          g.rotation.y += delta * th.spinY * 0.55;
+          g.rotation.z += delta * th.spinZ * 0.55;
+        } else {
+          g.quaternion.slerp(targetQuat, Math.min(1, delta * 9));
+        }
+      } else {
+        // Phase 3: Gentle second mini-bounce & crisp settle onto exact rolled face
+        const u = (t - 0.82) / 0.18;
+        const bounce2X = THREE.MathUtils.lerp(th.startX, restPos[0], 0.96);
+        const bounce2Z = THREE.MathUtils.lerp(th.startZ, restPos[2], 0.96);
+        const x = THREE.MathUtils.lerp(bounce2X, restPos[0], u);
+        const z = THREE.MathUtils.lerp(bounce2Z, restPos[2], u);
+        const y = baseY + Math.sin(u * Math.PI) * 0.24;
+
+        g.position.set(x, y, z);
+        g.quaternion.slerp(targetQuat, Math.min(1, delta * 18));
+      }
+    } else {
+      const lerpAlpha = Math.min(1, delta * 14);
       g.position.x = THREE.MathUtils.lerp(g.position.x, restPos[0], lerpAlpha);
       g.position.z = THREE.MathUtils.lerp(g.position.z, restPos[2], lerpAlpha);
-      g.position.y = THREE.MathUtils.lerp(
-        g.position.y,
-        baseY + miniBounce,
-        yAlpha,
-      );
+      g.position.y = THREE.MathUtils.lerp(g.position.y, baseY, lerpAlpha);
       g.quaternion.slerp(targetQuat, lerpAlpha);
+    }
+
+    // Animate expanding water-splash ripple ring driven by wall-clock time
+    if (rippleRef.current && rippleMatRef.current) {
+      if (th.rippleStartMs !== null && now >= th.rippleStartMs) {
+        const rippleT = (now - th.rippleStartMs) / 455;
+        if (rippleT < 1) {
+          const s = 0.55 + rippleT * 1.35;
+          rippleRef.current.visible = true;
+          rippleRef.current.scale.set(s, s, 1);
+          rippleMatRef.current.opacity = (1 - rippleT) * 0.65;
+        } else {
+          rippleRef.current.visible = false;
+          th.rippleStartMs = null;
+        }
+      } else {
+        rippleRef.current.visible = false;
+      }
     }
   });
 
   return (
-    <group ref={meshGroupRef} position={restPos} quaternion={targetQuat}>
-      <RoundedBox
-        args={[DIE_SIZE, DIE_SIZE, DIE_SIZE]}
-        radius={0.15}
-        smoothness={4}
-        castShadow
-        receiveShadow
+    <group>
+      {/* Subtle water splash ripple ring under die touchdown */}
+      <mesh
+        ref={rippleRef}
+        visible={false}
+        position={[restPos[0], 0.04, restPos[2]]}
+        rotation={[-Math.PI / 2, 0, 0]}
       >
-        <meshStandardMaterial
-          color={bodyColor}
-          roughness={0.18}
-          metalness={0.08}
+        <ringGeometry args={[0.38, 0.52, 24]} />
+        <meshBasicMaterial
+          ref={rippleMatRef}
+          color="#E0F7FF"
+          transparent
+          opacity={0}
+          depthWrite={false}
         />
-      </RoundedBox>
+      </mesh>
 
-      <FacePips value={1} position={[0, PIP_OFFSET, 0]} rotation={[0, 0, 0]} pipColor={pipColor} />
-      <FacePips value={6} position={[0, -PIP_OFFSET, 0]} rotation={[Math.PI, 0, 0]} pipColor={pipColor} />
-      <FacePips value={2} position={[0, 0, PIP_OFFSET]} rotation={[Math.PI / 2, 0, 0]} pipColor={pipColor} />
-      <FacePips value={5} position={[0, 0, -PIP_OFFSET]} rotation={[-Math.PI / 2, 0, 0]} pipColor={pipColor} />
-      <FacePips value={3} position={[PIP_OFFSET, 0, 0]} rotation={[0, 0, -Math.PI / 2]} pipColor={pipColor} />
-      <FacePips value={4} position={[-PIP_OFFSET, 0, 0]} rotation={[0, 0, Math.PI / 2]} pipColor={pipColor} />
+      <group ref={meshGroupRef}>
+        <RoundedBox
+          args={[DIE_SIZE, DIE_SIZE, DIE_SIZE]}
+          radius={0.15}
+          smoothness={4}
+          castShadow
+          receiveShadow
+        >
+          <meshStandardMaterial
+            color={bodyColor}
+            roughness={0.18}
+            metalness={0.08}
+          />
+        </RoundedBox>
+
+        <FacePips value={1} position={[0, PIP_OFFSET, 0]} rotation={[0, 0, 0]} pipColor={pipColor} />
+        <FacePips value={6} position={[0, -PIP_OFFSET, 0]} rotation={[Math.PI, 0, 0]} pipColor={pipColor} />
+        <FacePips value={2} position={[0, 0, PIP_OFFSET]} rotation={[Math.PI / 2, 0, 0]} pipColor={pipColor} />
+        <FacePips value={5} position={[0, 0, -PIP_OFFSET]} rotation={[-Math.PI / 2, 0, 0]} pipColor={pipColor} />
+        <FacePips value={3} position={[PIP_OFFSET, 0, 0]} rotation={[0, 0, -Math.PI / 2]} pipColor={pipColor} />
+        <FacePips value={4} position={[-PIP_OFFSET, 0, 0]} rotation={[0, 0, Math.PI / 2]} pipColor={pipColor} />
+      </group>
     </group>
   );
 };
 
-export const Dice3D: React.FC<Dice3DProps> = ({ values, rolling }) => {
+// Off-board launch origins matching each player's outer corner so dice arc in from outside the board
+const THROW_ORIGINS: [
+  [number, number, number],
+  [number, number, number],
+][] = [
+  // Seat 0 (Bottom-Right)
+  [
+    [5.4, 3.3, 6.2],
+    [6.3, 3.8, 5.2],
+  ],
+  // Seat 1 (Bottom-Left)
+  [
+    [-6.3, 3.3, 5.2],
+    [-5.4, 3.8, 6.2],
+  ],
+  // Seat 2 (Top-Left)
+  [
+    [-6.0, 3.4, -5.2],
+    [-4.9, 3.9, -6.1],
+  ],
+  // Seat 3 (Top-Right)
+  [
+    [4.9, 3.4, -6.1],
+    [6.0, 3.9, -5.2],
+  ],
+];
+
+export const Dice3D: React.FC<Dice3DProps> = ({
+  values,
+  rolling,
+  rollTriggerId = 0,
+  rollStartMs,
+  throwerSeatIndex = 0,
+  botSpeed = 1,
+}) => {
   const dieY = 0.065 + HALF;
+  const [originA, originB] = THROW_ORIGINS[throwerSeatIndex % 4] ?? THROW_ORIGINS[0];
+
   return (
-    <group position={[0, 0, 0.25]}>
+    <group position={[0, 0, 0.18]}>
       <SingleDie3D
         value={values[0]}
         rolling={rolling}
-        restPos={[-0.7, dieY, 0.04]}
+        rollTriggerId={rollTriggerId}
+        rollStartMs={rollStartMs}
+        throwOrigin={originA}
+        restPos={[-0.82, dieY, 0.08]}
         yaw={0.28}
         bodyColor="#FFFDF7"
         pipColor="#2B1D16"
         spinSeed={0.6}
+        botSpeed={botSpeed}
       />
       <SingleDie3D
         value={values[1]}
         rolling={rolling}
-        restPos={[0.7, dieY, -0.04]}
+        rollTriggerId={rollTriggerId}
+        rollStartMs={rollStartMs}
+        throwOrigin={originB}
+        restPos={[0.82, dieY, -0.08]}
         yaw={-0.34}
         bodyColor="#FEF3C7"
         pipColor="#2B1D16"
         spinSeed={1.9}
+        botSpeed={botSpeed}
       />
     </group>
   );

@@ -22,12 +22,18 @@ export const MAX_FIRST_LAP_HOUSES = 2;
 export const MAX_INITIAL_HOUSES = 3;
 export const LANDMARK_LEVEL = 4;
 export const BUYOUT_MULTIPLIER = 1.5;
+export const SELL_REFUND_RATE = 1;
 
 // Beach rent progression for owning 1 / 2 / 3 / 4 Beach tiles: 500K / 1M2 / 2M5 / 5M
 export const BEACH_RENTS = [0, 500, 1200, 2500, 5000] as const;
 
 export const WIN_MONOPOLY_COUNT = 3;
 export const WIN_BEACH_COUNT = 4;
+
+/** First-turn immunity: landing on Hoang Đảo on turn 1 is skipped (not trapped) */
+export function isFirstTurnJailSkipped(turnNumber: number): boolean {
+  return turnNumber <= 1;
+}
 
 /**
  * Format monetary values (stored in K) in 360mobi style:
@@ -48,7 +54,12 @@ export function formatMoney(amountInK: number): string {
   if (rem === 0) {
     return `${sign}${millions}M`;
   }
-  const remStr = rem.toString().padStart(3, '0').replace(/0+$/, '');
+  // Exact multiples of 100K use concise 1-digit shorthand (1M1, 2M5);
+  // other remainders preserve all 3 digits so 63420 renders as 63M420 (never 63M42)
+  const remStr =
+    rem % 100 === 0
+      ? String(rem / 100)
+      : rem.toString().padStart(3, '0');
   return `${sign}${millions}M${remStr}`;
 }
 
@@ -246,9 +257,28 @@ export function canInitialPurchase(
 }
 
 /**
+ * Strict Landmark (Kỳ Quan — level 4) eligibility rule:
+ * 1. Player has passed Start at least once (passStartCount >= 1, Lap 2+).
+ * 2. Tile MUST ALREADY have all 3 houses built (currentHouses === 3) —
+ *    jumping directly from 0, 1, or 2 houses to Kỳ Quan in a single turn is forbidden!
+ * 3. (Post-buyout 1.5x of an opponent's 3-house tile in Lap 2+ naturally satisfies currentHouses === 3.)
+ */
+export function canUpgradeToLandmark(
+  tile: TileDefinition,
+  currentHouses: number,
+  playerCash: number,
+  passStartCount = UNLOCK_FULL_BUILD_LAPS,
+): boolean {
+  if (tile.type !== 'property') return false;
+  if (!isFullBuildUnlocked(passStartCount)) return false;
+  if (currentHouses !== MAX_INITIAL_HOUSES) return false;
+  return playerCash >= getLevelBuildCost(tile, LANDMARK_LEVEL);
+}
+
+/**
  * Upgrade options when returning to own property OR immediately after Buyout:
  * - passStartCount < 1 (Vòng 1): max target = 2 (Cấp 3 & Kỳ Quan locked until passing Start)
- * - passStartCount >= 1 (Vòng 2+): unlocks Cấp 3 and direct upgrade to Kỳ Quan (Cấp 4)
+ * - passStartCount >= 1 (Vòng 2+): unlocks Cấp 3; Kỳ Quan (Cấp 4) ONLY unlocked when currentHouses === 3!
  */
 export function getUpgradeOptions(
   tile: TileDefinition,
@@ -272,19 +302,13 @@ export function getUpgradeOptions(
     }
   }
 
-  if (unlocked) {
-    const landmarkTotalCost = getBuildCostBetween(
-      tile,
-      currentHouses,
-      LANDMARK_LEVEL,
-    );
-    if (playerCash >= landmarkTotalCost) {
-      options.push({
-        targetHouses: LANDMARK_LEVEL,
-        cost: landmarkTotalCost,
-        isLandmark: true,
-      });
-    }
+  if (canUpgradeToLandmark(tile, currentHouses, playerCash, passStartCount)) {
+    const landmarkCost = getLevelBuildCost(tile, LANDMARK_LEVEL);
+    options.push({
+      targetHouses: LANDMARK_LEVEL,
+      cost: landmarkCost,
+      isLandmark: true,
+    });
   }
 
   return options;
@@ -372,14 +396,91 @@ export function calculateRent(
   return baseRent * getTileRentMultiplier(tile, properties, tiles, worldCupTileId);
 }
 
-/** Refund for selling a property straight back to bank: 50% of (price + totalBuildCost) */
+/** Refund for selling a property straight back to bank: 100% of (price + totalBuildCost) */
 export function getSellPropertyRefund(
   tile: TileDefinition,
   houses: number,
 ): number {
   if (!isPurchasable(tile)) return 0;
   const totalInvested = (tile.price ?? 0) + getTotalBuildCost(tile, houses);
-  return Math.round(totalInvested * 0.5);
+  return Math.round(totalInvested * SELL_REFUND_RATE);
+}
+
+export interface SellPropertyType {
+  /** Number of building levels to downgrade (1..houses). Ignored when sellLand is true. */
+  levelsToSell?: number;
+  /** When true, sells all buildings and the land outright back to unowned. */
+  sellLand?: boolean;
+}
+
+export interface SellAssetOption {
+  key: string;
+  levelsToSell: number;
+  sellLand: boolean;
+  label: string;
+  remainingHouses: number;
+  refund: number;
+}
+
+/** Refund (100%) for either downgrading specific building levels OR selling land + all buildings */
+export function getSellLevelsRefund(
+  tile: TileDefinition,
+  currentHouses: number,
+  sellType: SellPropertyType,
+): number {
+  if (!isPurchasable(tile)) return 0;
+  if (sellType.sellLand) {
+    return getSellPropertyRefund(tile, currentHouses);
+  }
+  const levels = sellType.levelsToSell ?? 0;
+  if (tile.type !== 'property' || levels < 1 || levels > currentHouses) {
+    return 0;
+  }
+  const remaining = currentHouses - levels;
+  const soldBuildValue = getBuildCostBetween(tile, remaining, currentHouses);
+  return Math.round(soldBuildValue * SELL_REFUND_RATE);
+}
+
+/** Build the quick-select sell options for UI modals (downgrade 1..N levels OR sell all including land) */
+export function getSellAssetOptions(
+  tile: TileDefinition,
+  currentHouses: number,
+): SellAssetOption[] {
+  if (!isPurchasable(tile)) return [];
+  const options: SellAssetOption[] = [];
+
+  if (tile.type === 'property' && currentHouses > 0) {
+    for (let lvl = 1; lvl <= currentHouses; lvl++) {
+      const remaining = currentHouses - lvl;
+      const refund = getSellLevelsRefund(tile, currentHouses, {
+        levelsToSell: lvl,
+        sellLand: false,
+      });
+      const label =
+        currentHouses >= LANDMARK_LEVEL && lvl === 1
+          ? '-1 Cấp (Hạ Kỳ Quan)'
+          : `-${lvl} Nhà`;
+      options.push({
+        key: `levels-${lvl}`,
+        levelsToSell: lvl,
+        sellLand: false,
+        label,
+        remainingHouses: remaining,
+        refund,
+      });
+    }
+  }
+
+  options.push({
+    key: 'all',
+    levelsToSell: currentHouses,
+    sellLand: true,
+    label: currentHouses > 0 ? 'Bán tất cả (cả đất)' : 'Bán đứt đất',
+    remainingHouses: 0,
+    refund: getSellPropertyRefund(tile, currentHouses),
+  });
+
+  return options;
 }
 
 export function canSellProperty(
@@ -397,17 +498,117 @@ export function canSellProperty(
 export interface SellPropertyResult {
   sold: boolean;
   refund: number;
+  soldLevels: number;
+  soldLand: boolean;
+  remainingHouses: number;
   properties: Record<number, PropertyState>;
   players: Player[];
   worldCupTileId: number | null;
 }
 
 /**
- * Sell a property outright back to the bank:
- * - Refunds 50% of total invested capital: Math.round((price + totalBuildCost) * 0.5)
- * - Resets tile completely to unowned empty land (ownerId: null, houses: 0, rentBoost: 1)
- * - Clears Triển Lãm / World Cup bonus if it was placed on this tile
+ * Flexible property selling:
+ * - sellLand === false & levelsToSell in [1..houses]: downgrades building levels (4->3->2->1->0),
+ *   refunds 100% of sold levels' build cost, and preserves land ownership & multipliers.
+ * - sellLand === true: sells all buildings + land outright for 100% total invested capital,
+ *   resetting tile to unowned empty land (ownerId: null, houses: 0, rentBoost: 1) and clearing World Cup.
  */
+export function sellPropertyLevels(
+  tileIndex: number,
+  playerId: string,
+  sellType: SellPropertyType,
+  tiles: TileDefinition[],
+  properties: Record<number, PropertyState>,
+  players: Player[],
+  worldCupTileId: number | null = null,
+): SellPropertyResult {
+  const noop: SellPropertyResult = {
+    sold: false,
+    refund: 0,
+    soldLevels: 0,
+    soldLand: false,
+    remainingHouses: properties[tileIndex]?.houses ?? 0,
+    properties,
+    players,
+    worldCupTileId,
+  };
+
+  if (!canSellProperty(playerId, tileIndex, tiles, properties)) {
+    return noop;
+  }
+
+  const tile = tiles[tileIndex];
+  const state = properties[tileIndex];
+  const sellLand = Boolean(sellType.sellLand);
+
+  if (sellLand) {
+    const refund = getSellPropertyRefund(tile, state.houses);
+    const nextProperties: Record<number, PropertyState> = {
+      ...properties,
+      [tileIndex]: {
+        ownerId: null,
+        houses: 0,
+        rentBoost: 1,
+      },
+    };
+    const nextPlayers = players.map((p) =>
+      p.id === playerId ? { ...p, cash: p.cash + refund } : p,
+    );
+    const nextWorldCupTileId =
+      worldCupTileId === tileIndex ? null : worldCupTileId;
+
+    return {
+      sold: true,
+      refund,
+      soldLevels: state.houses,
+      soldLand: true,
+      remainingHouses: 0,
+      properties: nextProperties,
+      players: nextPlayers,
+      worldCupTileId: nextWorldCupTileId,
+    };
+  }
+
+  const levelsToSell = Math.floor(sellType.levelsToSell ?? 0);
+  if (
+    tile.type !== 'property' ||
+    state.houses <= 0 ||
+    levelsToSell < 1 ||
+    levelsToSell > state.houses
+  ) {
+    return noop;
+  }
+
+  const remainingHouses = state.houses - levelsToSell;
+  const refund = getSellLevelsRefund(tile, state.houses, {
+    levelsToSell,
+    sellLand: false,
+  });
+
+  const nextProperties: Record<number, PropertyState> = {
+    ...properties,
+    [tileIndex]: {
+      ...state,
+      houses: remainingHouses,
+    },
+  };
+  const nextPlayers = players.map((p) =>
+    p.id === playerId ? { ...p, cash: p.cash + refund } : p,
+  );
+
+  return {
+    sold: true,
+    refund,
+    soldLevels: levelsToSell,
+    soldLand: false,
+    remainingHouses,
+    properties: nextProperties,
+    players: nextPlayers,
+    worldCupTileId,
+  };
+}
+
+/** Outright sell wrapper (keeps backwards compatibility with sellLand: true) */
 export function sellProperty(
   tileIndex: number,
   playerId: string,
@@ -416,56 +617,42 @@ export function sellProperty(
   players: Player[],
   worldCupTileId: number | null = null,
 ): SellPropertyResult {
-  if (!canSellProperty(playerId, tileIndex, tiles, properties)) {
-    return {
-      sold: false,
-      refund: 0,
-      properties,
-      players,
-      worldCupTileId,
-    };
-  }
-
-  const tile = tiles[tileIndex];
-  const state = properties[tileIndex];
-  const refund = getSellPropertyRefund(tile, state.houses);
-
-  const nextProperties: Record<number, PropertyState> = {
-    ...properties,
-    [tileIndex]: {
-      ownerId: null,
-      houses: 0,
-      rentBoost: 1,
-    },
-  };
-
-  const nextPlayers = players.map((p) =>
-    p.id === playerId ? { ...p, cash: p.cash + refund } : p,
+  return sellPropertyLevels(
+    tileIndex,
+    playerId,
+    { sellLand: true },
+    tiles,
+    properties,
+    players,
+    worldCupTileId,
   );
+}
 
-  const nextWorldCupTileId =
-    worldCupTileId === tileIndex ? null : worldCupTileId;
+export interface LiquidationDecision {
+  tileId: number;
+  levelsToSell: number;
+  sellLand: boolean;
+}
 
-  return {
-    sold: true,
-    refund,
-    properties: nextProperties,
-    players: nextPlayers,
-    worldCupTileId: nextWorldCupTileId,
-  };
+export interface SoldAssetRecord {
+  tileId: number;
+  refund: number;
+  soldLevels: number;
+  soldLand: boolean;
 }
 
 export interface LiquidationResult {
   properties: Record<number, PropertyState>;
   players: Player[];
   worldCupTileId: number | null;
-  soldTiles: { tileId: number; refund: number }[];
+  soldTiles: SoldAssetRecord[];
   stillInDebt: boolean;
 }
 
 /**
- * Automatically sells a player's properties (prioritizing cheap / non-monopoly tiles first)
- * until cash >= 0 or no properties remain.
+ * Automatically liquidates a player's assets until cash >= 0 or nothing remains:
+ * 1. Prioritizes downgrading 1 house level at a time on least-valuable properties first.
+ * 2. Only when all buildings are sold and cash is still < 0 does it sell land outright to unowned.
  */
 export function liquidateToPayDebt(
   playerId: string,
@@ -473,53 +660,82 @@ export function liquidateToPayDebt(
   properties: Record<number, PropertyState>,
   players: Player[],
   worldCupTileId: number | null = null,
-  pickNextTile?: (
+  pickNextAsset?: (
     player: Player,
     tiles: TileDefinition[],
     properties: Record<number, PropertyState>,
-  ) => number | null,
+  ) => LiquidationDecision | number | null,
 ): LiquidationResult {
   let curProps = properties;
   let curPlayers = players;
   let curWorldCup = worldCupTileId;
-  const soldTiles: { tileId: number; refund: number }[] = [];
+  const soldTiles: SoldAssetRecord[] = [];
 
   let safety = 0;
-  while (safety < 64) {
+  while (safety < 160) {
     safety += 1;
     const player = curPlayers.find((p) => p.id === playerId);
     if (!player || player.bankrupt || player.cash >= 0) {
       break;
     }
 
-    let nextTileId: number | null = null;
-    if (pickNextTile) {
-      nextTileId = pickNextTile(player, tiles, curProps);
+    let decision: LiquidationDecision | null = null;
+    if (pickNextAsset) {
+      const raw = pickNextAsset(player, tiles, curProps);
+      if (typeof raw === 'number') {
+        const houses = curProps[raw]?.houses ?? 0;
+        decision =
+          houses > 0
+            ? { tileId: raw, levelsToSell: 1, sellLand: false }
+            : { tileId: raw, levelsToSell: 0, sellLand: true };
+      } else {
+        decision = raw;
+      }
     } else {
       const owned = getOwnedTiles(playerId, tiles, curProps);
-      if (owned.length > 0) {
+      const withHouses = owned.filter(
+        (t) => t.type === 'property' && (curProps[t.id]?.houses ?? 0) > 0,
+      );
+
+      if (withHouses.length > 0) {
+        withHouses.sort((a, b) => {
+          const aMono =
+            a.group && ownsFullGroup(playerId, a.group, tiles, curProps) ? 1 : 0;
+          const bMono =
+            b.group && ownsFullGroup(playerId, b.group, tiles, curProps) ? 1 : 0;
+          if (aMono !== bMono) return aMono - bMono;
+          const aLandmark =
+            (curProps[a.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
+          const bLandmark =
+            (curProps[b.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
+          if (aLandmark !== bLandmark) return aLandmark - bLandmark;
+          return (a.price ?? 0) - (b.price ?? 0);
+        });
+        decision = { tileId: withHouses[0].id, levelsToSell: 1, sellLand: false };
+      } else if (owned.length > 0) {
         owned.sort((a, b) => {
           const aMono =
             a.group && ownsFullGroup(playerId, a.group, tiles, curProps) ? 1 : 0;
           const bMono =
             b.group && ownsFullGroup(playerId, b.group, tiles, curProps) ? 1 : 0;
           if (aMono !== bMono) return aMono - bMono;
-          const aLandmark = (curProps[a.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
-          const bLandmark = (curProps[b.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
-          if (aLandmark !== bLandmark) return aLandmark - bLandmark;
+          const aBeach = a.type === 'beach' ? 1 : 0;
+          const bBeach = b.type === 'beach' ? 1 : 0;
+          if (aBeach !== bBeach) return aBeach - bBeach;
           const aVal = getSellPropertyRefund(a, curProps[a.id]?.houses ?? 0);
           const bVal = getSellPropertyRefund(b, curProps[b.id]?.houses ?? 0);
           return aVal - bVal;
         });
-        nextTileId = owned[0].id;
+        decision = { tileId: owned[0].id, levelsToSell: 0, sellLand: true };
       }
     }
 
-    if (nextTileId === null) break;
+    if (!decision) break;
 
-    const res = sellProperty(
-      nextTileId,
+    const res = sellPropertyLevels(
+      decision.tileId,
       playerId,
+      { levelsToSell: decision.levelsToSell, sellLand: decision.sellLand },
       tiles,
       curProps,
       curPlayers,
@@ -530,7 +746,12 @@ export function liquidateToPayDebt(
     curProps = res.properties;
     curPlayers = res.players;
     curWorldCup = res.worldCupTileId;
-    soldTiles.push({ tileId: nextTileId, refund: res.refund });
+    soldTiles.push({
+      tileId: decision.tileId,
+      refund: res.refund,
+      soldLevels: res.soldLevels,
+      soldLand: res.soldLand,
+    });
   }
 
   const finalPlayer = curPlayers.find((p) => p.id === playerId);

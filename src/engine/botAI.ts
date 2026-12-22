@@ -10,6 +10,7 @@ import {
   calculateRent,
   canBuyoutTile,
   canInitialPurchase,
+  canUpgradeToLandmark,
   countPlayerBeaches,
   getBuildCostBetween,
   getGroupTiles,
@@ -22,6 +23,8 @@ import {
   isPurchasable,
   JAIL_FINE,
   LANDMARK_LEVEL,
+  LiquidationDecision,
+  MAX_INITIAL_HOUSES,
   ownsFullGroup,
 } from './rules';
 
@@ -246,8 +249,9 @@ export function botDecideBuyout(
     players,
   );
 
-  // Extra eager in Lap 2+ if Bot can buy out and immediately lock with a Kỳ Quan!
+  // Extra eager in Lap 2+ if Bot buys out a 3-house tile and can immediately lock it with a Kỳ Quan!
   const canLockWonderAfter =
+    prop.houses === MAX_INITIAL_HOUSES &&
     isFullBuildUnlocked(bot.passStartCount) &&
     bot.cash - cost >=
       getBuildCostBetween(tile, prop.houses, LANDMARK_LEVEL) + 400;
@@ -295,15 +299,18 @@ export function botChooseTravelTarget(
   tiles: TileDefinition[],
   properties: Record<number, PropertyState>,
 ): { targetTileId: number; bubble: string } {
-  // 1. In Lap 2+, fly to own tile to build a Kỳ Quan!
+  // 1. In Lap 2+, fly to own 3-house tile to immediately upgrade to a Kỳ Quan!
   if (isFullBuildUnlocked(bot.passStartCount)) {
     const ownReady = tiles.filter(
       (t) =>
         t.type === 'property' &&
         properties[t.id]?.ownerId === bot.id &&
-        properties[t.id]?.houses < LANDMARK_LEVEL &&
-        bot.cash >=
-          getBuildCostBetween(t, properties[t.id]?.houses ?? 0, LANDMARK_LEVEL),
+        canUpgradeToLandmark(
+          t,
+          properties[t.id]?.houses ?? 0,
+          bot.cash,
+          bot.passStartCount,
+        ),
     );
     if (ownReady.length > 0) {
       ownReady.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
@@ -349,6 +356,47 @@ export function botChooseTravelTarget(
   }
 
   return { targetTileId: 0, bubble: 'Về Xuất Phát!' };
+}
+
+/**
+ * Smart debt liquidation picker for Bot:
+ * 1. First downgrades 1 building level at a time on the least-valuable property with houses
+ *    (non-monopoly before full color group, regular houses before Kỳ Quan, cheapest tile first).
+ * 2. Only when all buildings have been sold and Bot is still in debt does it sell land outright.
+ */
+export function botChooseAssetToSell(
+  bot: Player,
+  tiles: TileDefinition[],
+  properties: Record<number, PropertyState>,
+): LiquidationDecision | null {
+  const owned = getOwnedTiles(bot.id, tiles, properties);
+  if (owned.length === 0) return null;
+
+  const withHouses = owned.filter(
+    (t) => t.type === 'property' && (properties[t.id]?.houses ?? 0) > 0,
+  );
+
+  if (withHouses.length > 0) {
+    withHouses.sort((a, b) => {
+      const aMono =
+        a.group && ownsFullGroup(bot.id, a.group, tiles, properties) ? 1 : 0;
+      const bMono =
+        b.group && ownsFullGroup(bot.id, b.group, tiles, properties) ? 1 : 0;
+      if (aMono !== bMono) return aMono - bMono;
+
+      const aLandmark =
+        (properties[a.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
+      const bLandmark =
+        (properties[b.id]?.houses ?? 0) >= LANDMARK_LEVEL ? 1 : 0;
+      if (aLandmark !== bLandmark) return aLandmark - bLandmark;
+
+      return (a.price ?? 0) - (b.price ?? 0);
+    });
+    return { tileId: withHouses[0].id, levelsToSell: 1, sellLand: false };
+  }
+
+  const tileId = botChoosePropertyToSell(bot, tiles, properties);
+  return tileId !== null ? { tileId, levelsToSell: 0, sellLand: true } : null;
 }
 
 /**

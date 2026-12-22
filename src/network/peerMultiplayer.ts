@@ -1,5 +1,11 @@
 import Peer, { DataConnection } from 'peerjs';
 import {
+  clearBgInterval,
+  clearBgTimeout,
+  setBgInterval,
+  setBgTimeout,
+} from '../engine/backgroundTimer';
+import {
   addBotToRoom,
   applyPlayerIntent,
   createRoomState,
@@ -11,12 +17,14 @@ import {
   runSingleBotStep,
   startRoomMatch,
   toggleSeatReady,
+  toRoomSummary,
   updateRoomConfig,
 } from '../engine/multiplayerEngine';
 import { BotPersonality, MapId, TokenIconId } from '../types/game';
 import {
   PlayerIntent,
   RoomSnapshot,
+  RoomSummary,
 } from '../types/multiplayer';
 
 export type PeerConnectionStatus =
@@ -81,7 +89,176 @@ type WireFromHost =
   | { type: 'HOST_CLOSED' };
 
 const SESSION_KEY = 'co-ty-phu-peer-session-v1';
+const DIRECTORY_STORAGE_KEY = 'co-ty-phu-open-rooms-v1';
+const DIRECTORY_CHANNEL_NAME = 'co-ty-phu-lobby-directory';
+const DIRECTORY_TTL_MS = 12000;
+const DIRECTORY_HEARTBEAT_MS = 4000;
 const BOT_STEP_DELAY_MS = 850;
+
+type LobbyDirectoryMsg =
+  | { type: 'ROOM_ADVERTISE'; summary: RoomSummary }
+  | { type: 'ROOM_REMOVE'; roomCode: string }
+  | { type: 'LOBBY_QUERY' };
+
+interface StoredRoomRecord {
+  summary: RoomSummary;
+  updatedAt: number;
+}
+
+function readDirectoryMap(): Record<string, StoredRoomRecord> {
+  try {
+    const raw = window.localStorage.getItem(DIRECTORY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredRoomRecord>;
+    const now = Date.now();
+    const fresh: Record<string, StoredRoomRecord> = {};
+    for (const [code, rec] of Object.entries(parsed)) {
+      if (
+        rec &&
+        rec.summary &&
+        now - rec.updatedAt < DIRECTORY_TTL_MS &&
+        rec.summary.status === 'waiting' &&
+        rec.summary.seatCount < rec.summary.maxSeats
+      ) {
+        fresh[code] = rec;
+      }
+    }
+    return fresh;
+  } catch {
+    return {};
+  }
+}
+
+function writeDirectoryMap(map: Record<string, StoredRoomRecord>): void {
+  try {
+    window.localStorage.setItem(DIRECTORY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function upsertOpenRoomRecord(summary: RoomSummary): void {
+  const map = readDirectoryMap();
+  if (summary.status === 'waiting' && summary.seatCount < summary.maxSeats) {
+    map[summary.roomCode] = { summary, updatedAt: Date.now() };
+  } else {
+    delete map[summary.roomCode];
+  }
+  writeDirectoryMap(map);
+}
+
+function removeOpenRoomRecord(roomCode: string): void {
+  const map = readDirectoryMap();
+  if (map[roomCode]) {
+    delete map[roomCode];
+    writeDirectoryMap(map);
+  }
+}
+
+/**
+ * Subscribe to live open waiting rooms (status === 'waiting' && seatCount < maxSeats)
+ * across tabs/windows on this origin via BroadcastChannel + localStorage registry.
+ */
+export function subscribeOpenRooms(
+  onChange: (rooms: RoomSummary[]) => void,
+): { refresh: () => void; unsubscribe: () => void } {
+  const liveMap = new Map<string, StoredRoomRecord>();
+
+  const emit = () => {
+    const now = Date.now();
+    const list: RoomSummary[] = [];
+    for (const [code, rec] of liveMap.entries()) {
+      if (
+        now - rec.updatedAt >= DIRECTORY_TTL_MS ||
+        rec.summary.status !== 'waiting' ||
+        rec.summary.seatCount >= rec.summary.maxSeats
+      ) {
+        liveMap.delete(code);
+        continue;
+      }
+      list.push(rec.summary);
+    }
+    list.sort((a, b) => b.seatCount - a.seatCount || a.roomCode.localeCompare(b.roomCode));
+    onChange(list);
+  };
+
+  const syncFromStorage = () => {
+    const stored = readDirectoryMap();
+    for (const [code, rec] of Object.entries(stored)) {
+      const existing = liveMap.get(code);
+      if (!existing || rec.updatedAt >= existing.updatedAt) {
+        liveMap.set(code, rec);
+      }
+    }
+    for (const code of Array.from(liveMap.keys())) {
+      if (!stored[code]) {
+        liveMap.delete(code);
+      }
+    }
+    emit();
+  };
+
+  let bc: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    bc = new BroadcastChannel(DIRECTORY_CHANNEL_NAME);
+    bc.onmessage = (ev: MessageEvent<LobbyDirectoryMsg>) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'ROOM_ADVERTISE') {
+        if (
+          msg.summary.status === 'waiting' &&
+          msg.summary.seatCount < msg.summary.maxSeats
+        ) {
+          liveMap.set(msg.summary.roomCode, {
+            summary: msg.summary,
+            updatedAt: Date.now(),
+          });
+        } else {
+          liveMap.delete(msg.summary.roomCode);
+        }
+        emit();
+      } else if (msg.type === 'ROOM_REMOVE') {
+        liveMap.delete(msg.roomCode);
+        emit();
+      }
+    };
+  }
+
+  const refresh = () => {
+    syncFromStorage();
+    try {
+      bc?.postMessage({ type: 'LOBBY_QUERY' } satisfies LobbyDirectoryMsg);
+    } catch {
+      // ignore
+    }
+  };
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === DIRECTORY_STORAGE_KEY) {
+      syncFromStorage();
+    }
+  };
+  window.addEventListener('storage', onStorage);
+
+  const pruneTimer = window.setInterval(() => {
+    syncFromStorage();
+  }, DIRECTORY_HEARTBEAT_MS);
+
+  refresh();
+
+  return {
+    refresh,
+    unsubscribe: () => {
+      window.clearInterval(pruneTimer);
+      window.removeEventListener('storage', onStorage);
+      try {
+        bc?.close();
+      } catch {
+        // ignore
+      }
+    },
+  };
+}
 
 function roomPeerId(roomCode: string): string {
   return `co-ty-phu-360-${roomCode.trim().toUpperCase()}`;
@@ -124,7 +301,11 @@ export function savePeerSession(session: StoredPeerSession | null): void {
 
 export interface PeerMultiplayerCallbacks {
   onStatusChange: (status: PeerConnectionStatus) => void;
-  onRoomChange: (room: RoomSnapshot | null, myPlayerId: string | null) => void;
+  onRoomChange: (
+    room: RoomSnapshot | null,
+    myPlayerId: string | null,
+    eventAgeMs?: number,
+  ) => void;
   onError: (message: string) => void;
   onTradeResult: (accepted: boolean, reason: string) => void;
 }
@@ -152,9 +333,27 @@ export class PeerMultiplayerManager {
   private hostTokens = new Map<string, string>(); // playerId -> sessionToken
   private botTimer: number | null = null;
   private guestJoinTimeout: number | null = null;
+  private directoryChannel: BroadcastChannel | null = null;
+  private directoryHeartbeat: number | null = null;
+  private beforeUnloadHandler: (() => void) | null = null;
+  /** Estimated (localClockMs - hostClockMs) for accurate cross-device animation sync */
+  private clockOffsetMs: number | null = null;
 
   constructor(callbacks: PeerMultiplayerCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private computeEventAgeMs(room: RoomSnapshot): number {
+    if (!room.updatedAt) return 0;
+    if (this.role === 'host' || this.usingLocalChannel) {
+      return Math.max(0, Date.now() - room.updatedAt);
+    }
+    const sampleOffset = Date.now() - room.updatedAt;
+    if (this.clockOffsetMs === null || sampleOffset < this.clockOffsetMs) {
+      this.clockOffsetMs = sampleOffset;
+    }
+    const estimatedHostNow = Date.now() - this.clockOffsetMs;
+    return Math.max(0, estimatedHostNow - room.updatedAt);
   }
 
   public getRole(): PeerRole | null {
@@ -194,8 +393,103 @@ export class PeerMultiplayerManager {
 
     this.persistHostSession();
     this.openHostTransports(roomCode);
+    this.startDirectoryAdvertising();
     this.callbacks.onStatusChange('connected');
     this.callbacks.onRoomChange(snapshot, hostPlayerId);
+  }
+
+  private publishDirectoryStatus(): void {
+    if (this.role !== 'host' || !this.hostSnapshot) return;
+    const summary = toRoomSummary(this.hostSnapshot);
+    const isOpen =
+      summary.status === 'waiting' && summary.seatCount < summary.maxSeats;
+
+    if (isOpen) {
+      upsertOpenRoomRecord(summary);
+      try {
+        this.directoryChannel?.postMessage({
+          type: 'ROOM_ADVERTISE',
+          summary,
+        } satisfies LobbyDirectoryMsg);
+      } catch {
+        // ignore
+      }
+    } else {
+      removeOpenRoomRecord(summary.roomCode);
+      try {
+        this.directoryChannel?.postMessage({
+          type: 'ROOM_REMOVE',
+          roomCode: summary.roomCode,
+        } satisfies LobbyDirectoryMsg);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private startDirectoryAdvertising(): void {
+    this.stopDirectoryAdvertising(false);
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(DIRECTORY_CHANNEL_NAME);
+      this.directoryChannel = ch;
+      ch.onmessage = (ev: MessageEvent<LobbyDirectoryMsg>) => {
+        if (ev.data?.type === 'LOBBY_QUERY') {
+          this.publishDirectoryStatus();
+        }
+      };
+    }
+
+    this.publishDirectoryStatus();
+    this.directoryHeartbeat = setBgInterval(() => {
+      this.publishDirectoryStatus();
+    }, DIRECTORY_HEARTBEAT_MS);
+
+    const onBeforeUnload = () => {
+      if (this.roomCode) {
+        removeOpenRoomRecord(this.roomCode);
+        try {
+          this.directoryChannel?.postMessage({
+            type: 'ROOM_REMOVE',
+            roomCode: this.roomCode,
+          } satisfies LobbyDirectoryMsg);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    this.beforeUnloadHandler = onBeforeUnload;
+    window.addEventListener('beforeunload', onBeforeUnload);
+  }
+
+  private stopDirectoryAdvertising(removeRoom: boolean): void {
+    if (this.directoryHeartbeat !== null) {
+      clearBgInterval(this.directoryHeartbeat);
+      this.directoryHeartbeat = null;
+    }
+    if (this.beforeUnloadHandler) {
+      window.removeEventListener('beforeunload', this.beforeUnloadHandler);
+      this.beforeUnloadHandler = null;
+    }
+    if (removeRoom && this.roomCode) {
+      removeOpenRoomRecord(this.roomCode);
+      try {
+        this.directoryChannel?.postMessage({
+          type: 'ROOM_REMOVE',
+          roomCode: this.roomCode,
+        } satisfies LobbyDirectoryMsg);
+      } catch {
+        // ignore
+      }
+    }
+    if (this.directoryChannel) {
+      try {
+        this.directoryChannel.close();
+      } catch {
+        // ignore
+      }
+      this.directoryChannel = null;
+    }
   }
 
   private openHostTransports(roomCode: string): void {
@@ -267,9 +561,13 @@ export class PeerMultiplayerManager {
     }
   }
 
-  private broadcastHostState(): void {
+  private broadcastHostState(nextBotDelayMs?: number): void {
     if (!this.hostSnapshot) return;
+    if (!this.hostSnapshot.updatedAt) {
+      this.hostSnapshot = { ...this.hostSnapshot, updatedAt: Date.now() };
+    }
     this.persistHostSession();
+    this.publishDirectoryStatus();
     const stateMsg: WireFromHost = { type: 'STATE', room: this.hostSnapshot };
     for (const conn of this.hostConns.values()) {
       if (conn.open) {
@@ -287,8 +585,12 @@ export class PeerMultiplayerManager {
         // ignore
       }
     }
-    this.callbacks.onRoomChange(this.hostSnapshot, this.myPlayerId);
-    this.scheduleHostBotIfNeeded();
+    this.callbacks.onRoomChange(
+      this.hostSnapshot,
+      this.myPlayerId,
+      this.computeEventAgeMs(this.hostSnapshot),
+    );
+    this.scheduleHostBotIfNeeded(nextBotDelayMs);
   }
 
   private persistHostSession(): void {
@@ -313,27 +615,73 @@ export class PeerMultiplayerManager {
 
   private clearHostBotTimer(): void {
     if (this.botTimer !== null) {
-      window.clearTimeout(this.botTimer);
+      clearBgTimeout(this.botTimer);
       this.botTimer = null;
     }
   }
 
-  private scheduleHostBotIfNeeded(): void {
+  private computeBotStepDelayMs(
+    prevState: RoomSnapshot['gameState'],
+    nextState: RoomSnapshot['gameState'],
+  ): number {
+    if (!prevState || !nextState) return BOT_STEP_DELAY_MS;
+    let maxAnimMs = 0;
+    const rolledThisStep = prevState.turnPhase === 'await_roll';
+
+    for (const nextP of nextState.players) {
+      const prevP = prevState.players.find((o) => o.id === nextP.id);
+      if (!prevP || prevP.position === nextP.position) continue;
+      const isFlight = prevP.pendingTravel && !nextP.pendingTravel;
+      if (isFlight) {
+        maxAnimMs = Math.max(maxAnimMs, 340 + 360);
+      } else {
+        const fwd = (nextP.position - prevP.position + 32) % 32;
+        const bwd = (prevP.position - nextP.position + 32) % 32;
+        const steps = bwd > 0 && bwd <= 4 && fwd > 12 ? bwd : fwd;
+        const diceWait = rolledThisStep ? 780 : 0;
+        maxAnimMs = Math.max(maxAnimMs, diceWait + steps * 105 + 320);
+      }
+    }
+
+    return Math.max(BOT_STEP_DELAY_MS, maxAnimMs);
+  }
+
+  private scheduleHostBotIfNeeded(delayMs = BOT_STEP_DELAY_MS): void {
     this.clearHostBotTimer();
     if (this.role !== 'host' || !this.hostSnapshot) return;
     const snap = this.hostSnapshot;
-    if (snap.status !== 'playing' || !snap.gameState) return;
+    if (
+      snap.status !== 'playing' ||
+      !snap.gameState ||
+      snap.gameState.winnerId !== null ||
+      snap.gameState.turnPhase === 'game_over'
+    ) {
+      return;
+    }
     const active = snap.gameState.players[snap.gameState.currentPlayerIndex];
     if (!active || !active.isBot || active.bankrupt) return;
 
-    this.botTimer = window.setTimeout(() => {
+    this.botTimer = setBgTimeout(() => {
       this.botTimer = null;
-      if (!this.hostSnapshot) return;
+      if (
+        !this.hostSnapshot ||
+        this.hostSnapshot.status !== 'playing' ||
+        !this.hostSnapshot.gameState ||
+        this.hostSnapshot.gameState.winnerId !== null ||
+        this.hostSnapshot.gameState.turnPhase === 'game_over'
+      ) {
+        return;
+      }
+      const prevGameState = this.hostSnapshot.gameState;
       const res = runSingleBotStep(this.hostSnapshot);
       if (!res || !res.ok) return;
       this.hostSnapshot = res.room;
-      this.broadcastHostState();
-    }, BOT_STEP_DELAY_MS);
+      const nextDelay = this.computeBotStepDelayMs(
+        prevGameState,
+        res.room.gameState,
+      );
+      this.broadcastHostState(nextDelay);
+    }, delayMs);
   }
 
   private handleHostIncoming(
@@ -535,13 +883,21 @@ export class PeerMultiplayerManager {
           sessionToken: raw.sessionToken,
         });
         this.callbacks.onStatusChange('connected');
-        this.callbacks.onRoomChange(raw.room, raw.playerId);
+        this.callbacks.onRoomChange(
+          raw.room,
+          raw.playerId,
+          this.computeEventAgeMs(raw.room),
+        );
         return;
       }
 
       if (raw.type === 'STATE') {
         if (this.myPlayerId) {
-          this.callbacks.onRoomChange(raw.room, this.myPlayerId);
+          this.callbacks.onRoomChange(
+            raw.room,
+            this.myPlayerId,
+            this.computeEventAgeMs(raw.room),
+          );
         }
         return;
       }
@@ -667,6 +1023,7 @@ export class PeerMultiplayerManager {
       this.hostSnapshot = stored.hostSnapshot;
       this.hostTokens = new Map(stored.hostTokens ?? [[stored.playerId, stored.sessionToken]]);
       this.openHostTransports(stored.roomCode);
+      this.startDirectoryAdvertising();
       this.callbacks.onStatusChange('connected');
       this.callbacks.onRoomChange(this.hostSnapshot, this.myPlayerId);
       this.scheduleHostBotIfNeeded();
@@ -828,6 +1185,7 @@ export class PeerMultiplayerManager {
   }
 
   public cleanup(clearStored: boolean): void {
+    this.stopDirectoryAdvertising(true);
     this.clearHostBotTimer();
     this.clearGuestTimeout();
 
@@ -874,6 +1232,7 @@ export class PeerMultiplayerManager {
     this.hostSnapshot = null;
     this.hostTokens.clear();
     this.usingLocalChannel = false;
+    this.clockOffsetMs = null;
 
     if (clearStored) {
       savePeerSession(null);

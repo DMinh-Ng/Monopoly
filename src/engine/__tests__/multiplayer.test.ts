@@ -57,6 +57,15 @@ describe('Authoritative Multiplayer Engine & Synchronization (multiplayer-engine
     expect(started.room.status).toBe('playing');
     expect(started.room.gameState?.players).toHaveLength(3);
     expect(started.room.gameState?.players[0].cash).toBe(STARTING_CASH);
+    expect(started.room.gameState?.matchId).toBeTruthy();
+    expect(started.room.gameState!.currentPlayerIndex).toBeGreaterThanOrEqual(0);
+    expect(started.room.gameState!.currentPlayerIndex).toBeLessThan(3);
+
+    // Rematch generates a brand-new matchId so pawns remount cleanly at tile 0
+    const rematch = startRoomMatch(readyRes.room, 'p-host');
+    expect(rematch.room.gameState?.matchId).not.toBe(
+      started.room.gameState?.matchId,
+    );
   });
 
   it('rejects out-of-turn actions and validates authoritative purchases, lap lock, and turn progression', () => {
@@ -76,7 +85,7 @@ describe('Authoritative Multiplayer Engine & Synchronization (multiplayer-engine
       icon: 'car',
     }).room;
     room = toggleSeatReady(room, 'p2').room;
-    room = startRoomMatch(room, 'p1').room;
+    room = startRoomMatch(room, 'p1', 0).room;
 
     // Out-of-turn roll from p2 must be rejected cleanly
     const illegalRoll = applyPlayerIntent(room, 'p2', { type: 'roll_dice' });
@@ -107,8 +116,22 @@ describe('Authoritative Multiplayer Engine & Synchronization (multiplayer-engine
     expect(bought.room.gameState?.properties[3].houses).toBe(2);
     expect(bought.room.gameState?.turnPhase).toBe('turn_end');
 
-    // p1 ends turn -> p2 becomes active player
-    const ended = applyPlayerIntent(bought.room, 'p1', { type: 'end_turn' });
+    // p1 sells 1 house level via SELL_ASSET (keeps land!), then ends turn -> p2 becomes active player
+    const cashBeforeSell = bought.room.gameState!.players[0].cash;
+    const partialSell = applyPlayerIntent(bought.room, 'p1', {
+      type: 'SELL_ASSET',
+      tileIndex: 3,
+      levelsToSell: 1,
+      sellLand: false,
+    });
+    expect(partialSell.ok).toBe(true);
+    expect(partialSell.room.gameState?.properties[3].ownerId).toBe('p1');
+    expect(partialSell.room.gameState?.properties[3].houses).toBe(1);
+    expect(partialSell.room.gameState!.players[0].cash).toBeGreaterThan(
+      cashBeforeSell,
+    );
+
+    const ended = applyPlayerIntent(partialSell.room, 'p1', { type: 'end_turn' });
     expect(ended.ok).toBe(true);
     expect(ended.room.gameState?.currentPlayerIndex).toBe(1);
     expect(ended.room.gameState?.turnPhase).toBe('await_roll');
@@ -125,7 +148,7 @@ describe('Authoritative Multiplayer Engine & Synchronization (multiplayer-engine
       botPersonality: 'aggressive',
     });
     room = addBotToRoom(room, 'p1').room;
-    room = startRoomMatch(room, 'p1').room;
+    room = startRoomMatch(room, 'p1', 0).room;
 
     // p1 rolls 4 + 5 = 9 (Đà Lạt), skips buy, ends turn -> Bot's turn!
     room = applyPlayerIntent(room, 'p1', { type: 'roll_dice' }, [4, 5]).room;
@@ -169,5 +192,103 @@ describe('Authoritative Multiplayer Engine & Synchronization (multiplayer-engine
     expect(afterGo.ok).toBe(true);
     expect(afterGo.room.gameState?.players[0].passStartCount).toBe(1);
     expect(afterGo.room.gameState?.players[0].cash).toBe(5000 + GO_BONUS);
+  });
+
+  it('returns bankrupt player properties to bank instead of transferring them to creditor', () => {
+    let room = createRoomState({
+      roomCode: 'BANK01',
+      hostPlayerId: 'p1',
+      hostName: 'Host',
+      color: '#f59e0b',
+      icon: 'crown',
+      mapId: 'vn',
+      botPersonality: 'balanced',
+    });
+    room = joinRoomState(room, {
+      playerId: 'p2',
+      name: 'Guest 1',
+      color: '#38bdf8',
+      icon: 'car',
+    }).room;
+    room = joinRoomState(room, {
+      playerId: 'p3',
+      name: 'Guest 2',
+      color: '#f43f5e',
+      icon: 'rocket',
+    }).room;
+    room = toggleSeatReady(room, 'p2').room;
+    room = toggleSeatReady(room, 'p3').room;
+    room = startRoomMatch(room, 'p1', 0).room;
+
+    // Set up p1 in unrecoverable debt to p2 while p1 still owns tile 1 (with 2 houses, World Cup, rentBoost x2)
+    const debtRoom = {
+      ...room,
+      gameState: {
+        ...room.gameState!,
+        turnPhase: 'debt_resolution' as const,
+        worldCupTileId: 1,
+        debt: { playerId: 'p1', creditorId: 'p2', reason: 'Hà Nội' },
+        properties: {
+          ...room.gameState!.properties,
+          1: { ownerId: 'p1', houses: 2, rentBoost: 2 },
+        },
+        players: room.gameState!.players.map((p) =>
+          p.id === 'p1' ? { ...p, cash: -5000, jailFreeCards: 1 } : p,
+        ),
+      },
+    };
+
+    const res = applyPlayerIntent(debtRoom, 'p1', { type: 'declare_bankrupt' });
+    expect(res.ok).toBe(true);
+    const gs = res.room.gameState!;
+    // p1 is bankrupt, and p1's property is released back to bank (NOT transferred to creditor p2!)
+    expect(gs.players.find((p) => p.id === 'p1')?.bankrupt).toBe(true);
+    expect(gs.properties[1]).toEqual({ ownerId: null, houses: 0, rentBoost: 1 });
+    expect(gs.worldCupTileId).toBeNull();
+    // Creditor p2 did not inherit p1's jailFreeCard or tile
+    expect(gs.players.find((p) => p.id === 'p2')?.jailFreeCards).toBe(0);
+  });
+
+  it('skips jailing when landing on Hoang Đảo on turn 1, but jails normally on turn 2+', () => {
+    let room = createRoomState({
+      roomCode: 'JAIL01',
+      hostPlayerId: 'p1',
+      hostName: 'Host',
+      color: '#f59e0b',
+      icon: 'crown',
+      mapId: 'vn',
+      botPersonality: 'balanced',
+    });
+    room = joinRoomState(room, {
+      playerId: 'p2',
+      name: 'Guest',
+      color: '#38bdf8',
+      icon: 'car',
+    }).room;
+    room = toggleSeatReady(room, 'p2').room;
+    room = startRoomMatch(room, 'p1', 0).room;
+
+    // Turn 1: p1 rolls 3 + 5 = 8 (Hoang Đảo) -> skipped, NOT jailed
+    const turn1 = applyPlayerIntent(room, 'p1', { type: 'roll_dice' }, [3, 5]);
+    expect(turn1.ok).toBe(true);
+    expect(turn1.room.gameState?.players[0].position).toBe(8);
+    expect(turn1.room.gameState?.players[0].inJail).toBe(false);
+
+    // Turn 2: p1 at tile 0 rolls 3 + 5 = 8 (Hoang Đảo) -> jailed normally
+    const turn2Pre = {
+      ...turn1.room,
+      gameState: {
+        ...turn1.room.gameState!,
+        turnNumber: 2,
+        turnPhase: 'await_roll' as const,
+        players: turn1.room.gameState!.players.map((p, i) =>
+          i === 0 ? { ...p, position: 0, inJail: false } : p,
+        ),
+      },
+    };
+    const turn2 = applyPlayerIntent(turn2Pre, 'p1', { type: 'roll_dice' }, [3, 5]);
+    expect(turn2.ok).toBe(true);
+    expect(turn2.room.gameState?.players[0].position).toBe(8);
+    expect(turn2.room.gameState?.players[0].inJail).toBe(true);
   });
 });

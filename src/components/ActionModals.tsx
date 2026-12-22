@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeftRight,
+  ArrowRight,
   BookOpen,
   Building2,
   Check,
@@ -9,10 +9,8 @@ import {
   Crown,
   HelpCircle,
   Home,
-  KeyRound,
   Lock,
   Plane,
-  RotateCcw,
   ShieldCheck,
   Skull,
   Sparkles,
@@ -21,16 +19,18 @@ import {
 } from 'lucide-react';
 import { COLOR_GROUP_META, COLOR_GROUP_ORDER } from '../data/maps';
 import {
+  BEACH_RENTS,
   calculateBuyoutCost,
   calculateMaxLiquidatableCash,
-  calculateNetWorth,
   canInitialPurchase,
   canSellProperty,
-  canTradeTile,
   formatMoney,
+  getBuildCostBetween,
   getInitialPurchaseCost,
+  getLevelBuildCost,
   getMaxInitialHouses,
   getOwnedTiles,
+  getSellAssetOptions,
   getSellPropertyRefund,
   getUpgradeOptions,
   isFullBuildUnlocked,
@@ -43,13 +43,167 @@ import {
   Player,
   PropertyState,
   TileDefinition,
-  TradeOffer,
-  VictoryReason,
 } from '../types/game';
-import { ChibiAvatarSVG } from './ChibiAvatarSVG';
-import { TitleDeedCard } from './TitleDeedCard';
+import {
+  BeachIslandSVG,
+  BuildingTierSVG,
+  CashNoteSVG,
+  CityMedallionSVG,
+} from './BuildingIconsSVG';
 
-/* 1. COMPACT BUY MODAL (Warm Claymorphic Card + Tactile Game Buttons) */
+/* Shared 360mobi Carved-Wood + Parchment Modal Shell for Buy / Upgrade / Buyout */
+const PropertyActionModalShell: React.FC<{
+  tile: TileDefinition;
+  subtitleBadge?: React.ReactNode;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ tile, subtitleBadge, onClose, children }) => {
+  const groupMeta = tile.group ? COLOR_GROUP_META[tile.group] : null;
+  const headerBg = groupMeta
+    ? groupMeta.hex
+    : tile.type === 'beach'
+      ? '#0284C7'
+      : '#C2591A';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-[#2B1D16]/58 backdrop-blur-[3px] flex items-center justify-center p-3 sm:p-4">
+      <div className="modal360-frame relative w-full max-w-[448px] rounded-[20px] p-[6px] sm:p-[7px] animate-modal-pop select-none">
+        {/* Top-Left Embossed City Medallion */}
+        <div className="pointer-events-none absolute -top-2.5 -left-2.5 z-20 drop-shadow-[0_4px_6px_rgba(0,0,0,0.45)]">
+          <CityMedallionSVG
+            tileType={tile.type}
+            accentColor={headerBg}
+            className="w-12 h-12 sm:w-14 sm:h-14"
+          />
+        </div>
+
+        {/* Colored Carved-Wood Header */}
+        <div
+          className="relative rounded-t-[13px] pl-12 sm:pl-14 pr-2 py-2 sm:py-2.5 flex items-center justify-between gap-2 border-2 border-[#3A220F] shadow-[inset_0_2px_0_rgba(255,255,255,0.35),inset_0_-3px_6px_rgba(0,0,0,0.28)]"
+          style={{
+            background: `linear-gradient(180deg, ${headerBg} 0%, ${headerBg}DD 68%, #2B180B 145%)`,
+          }}
+        >
+          <div className="flex-1 min-w-0 flex items-center justify-center gap-2">
+            <h3 className="font-display font-black text-white text-lg sm:text-xl leading-tight truncate drop-shadow-[0_2px_2px_rgba(35,16,5,0.85)]">
+              {tile.name}
+            </h3>
+            {subtitleBadge}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng và bỏ qua"
+            className="modal360-close-btn w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Cream Parchment Paper Body */}
+        <div className="modal360-paper rounded-b-[13px] mt-[3px] p-3 sm:p-4 text-[#2B1D16] space-y-2.5 sm:space-y-3">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* Reusable 360mobi Isometric Tier Card (Đất / Nhà Cấp 1..3 / Kỳ Quan) */
+const BuildTierCard: React.FC<{
+  tier: 0 | 1 | 2 | 3 | 4;
+  label: string;
+  priceLabel: string;
+  accentColor: string;
+  checked?: boolean;
+  mandatory?: boolean;
+  alreadyOwned?: boolean;
+  lockedLabel?: string | null;
+  disabled?: boolean;
+  onClick?: () => void;
+}> = ({
+  tier,
+  label,
+  priceLabel,
+  accentColor,
+  checked = false,
+  mandatory = false,
+  alreadyOwned = false,
+  lockedLabel = null,
+  disabled = false,
+  onClick,
+}) => {
+  const isHighlighted = checked || mandatory;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`modal360-tier-card relative rounded-xl overflow-hidden flex flex-col text-center cursor-pointer disabled:cursor-not-allowed ${
+        disabled && !alreadyOwned && !mandatory ? 'opacity-55' : ''
+      } ${isHighlighted ? 'modal360-tier-card-active' : ''}`}
+    >
+      {/* Caramel/Amber Top Title Strip */}
+      <div
+        className="w-full py-1 px-0.5 text-[10px] sm:text-[11px] font-display font-black text-white leading-tight truncate drop-shadow-[0_1px_1px_rgba(59,29,6,0.75)]"
+        style={{
+          background:
+            tier === 4
+              ? 'linear-gradient(180deg, #F59E0B 0%, #B45309 100%)'
+              : 'linear-gradient(180deg, #D99B52 0%, #B8742A 100%)',
+        }}
+      >
+        {label}
+      </div>
+
+      {/* Sky-Blue Miniature Isometric Illustration Window */}
+      <div className="relative flex-1 min-h-[66px] sm:min-h-[76px] bg-gradient-to-b from-[#DCEEFF] via-[#EAF4FF] to-[#D4E6F8] flex items-center justify-center px-1 py-1.5">
+        <BuildingTierSVG
+          tier={tier}
+          accentColor={accentColor}
+          className="w-12 h-11 sm:w-14 sm:h-12 drop-shadow-[0_2px_2px_rgba(15,23,42,0.22)]"
+        />
+
+        {/* Mandatory "Cần" Badge (Đất on first purchase) */}
+        {mandatory && (
+          <span className="absolute inset-x-1.5 bottom-1 py-[1px] rounded-md bg-[#4B443E]/92 border border-[#D4B078]/70 text-[#FFF8EB] text-[9px] sm:text-[10px] font-black shadow">
+            Cần
+          </span>
+        )}
+
+        {/* Already Built Badge (on Upgrade / Buyout) */}
+        {alreadyOwned && !mandatory && (
+          <span className="absolute inset-x-1 bottom-1 py-[1px] rounded-md bg-emerald-700/92 border border-emerald-200/70 text-white text-[9px] font-black shadow">
+            Đã xây
+          </span>
+        )}
+
+        {/* Lap-Lock Badge ("Vòng 2") */}
+        {lockedLabel && !alreadyOwned && (
+          <span className="absolute inset-x-1 bottom-1 py-[1px] rounded-md bg-[#3B2A1A]/90 border border-amber-300/60 text-amber-200 text-[9px] font-black inline-flex items-center justify-center gap-0.5 shadow">
+            <Lock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+            {lockedLabel}
+          </span>
+        )}
+
+        {/* Classic Red 360mobi Checkmark Badge */}
+        {checked && !mandatory && !alreadyOwned && (
+          <span className="absolute bottom-1 left-1 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-gradient-to-b from-rose-500 to-red-700 border-[1.5px] border-white text-white flex items-center justify-center shadow-md">
+            <Check className="w-3.5 h-3.5 stroke-[3.5]" aria-hidden="true" />
+          </span>
+        )}
+      </div>
+
+      {/* Cream-Gold Bottom Price Strip */}
+      <div className="w-full py-1 px-1 bg-gradient-to-b from-[#FCE8B2] to-[#F4D484] border-t border-[#D4A754] font-num text-[11px] sm:text-xs font-black text-[#8A2C0F] leading-none">
+        {priceLabel}
+      </div>
+    </button>
+  );
+};
+
+/* 1. 360MOBI BUY PROPERTY MODAL ("XÂY NHÀ") */
 interface BuyModalProps {
   tile: TileDefinition;
   player: Player;
@@ -66,6 +220,9 @@ export const BuyPropertyModal: React.FC<BuyModalProps> = ({
   const isProp = tile.type === 'property';
   const [selectedHouses, setSelectedHouses] = useState(0);
   const maxAllowed = getMaxInitialHouses(player.passStartCount);
+  const accentColor = tile.group
+    ? COLOR_GROUP_META[tile.group].hex
+    : '#0284C7';
 
   const totalCost = getInitialPurchaseCost(tile, selectedHouses);
   const canAfford = canInitialPurchase(
@@ -74,72 +231,133 @@ export const BuyPropertyModal: React.FC<BuyModalProps> = ({
     player.cash,
     player.passStartCount,
   );
+  const remainingCash = player.cash - totalCost;
+  const resultingRent =
+    isProp && tile.rents
+      ? tile.rents[selectedHouses]
+      : tile.type === 'beach'
+        ? BEACH_RENTS[1]
+        : 0;
+
+  const handleToggleTier = (tier: number) => {
+    if (tier === 0) {
+      setSelectedHouses(0);
+      return;
+    }
+    if (selectedHouses === tier) {
+      setSelectedHouses(tier - 1);
+    } else {
+      setSelectedHouses(tier);
+    }
+  };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2B1D16]/55 backdrop-blur-[3px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[332px] flex flex-col items-center gap-3 animate-modal-pop">
-        <TitleDeedCard tile={tile} />
+    <PropertyActionModalShell tile={tile} onClose={onSkip}>
+      {isProp ? (
+        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+          {([0, 1, 2, 3] as const).map((tier) => {
+            const tierIndividualCost =
+              tier === 0 ? (tile.price ?? 0) : getLevelBuildCost(tile, tier);
+            const cumulativeCost = getInitialPurchaseCost(tile, tier);
+            const lockedByLap = tier > maxAllowed;
+            const affordable = player.cash >= cumulativeCost;
+            const disabled = tier > 0 && (lockedByLap || !affordable);
 
-        <div className="w-full game-clay-card rounded-3xl p-3.5 space-y-3">
-          {isProp && (
-            <div className="grid grid-cols-4 gap-1.5">
-              {[0, 1, 2, 3].map((h) => {
-                const cost = getInitialPurchaseCost(tile, h);
-                const lockedByLap = h > maxAllowed;
-                const ok = !lockedByLap && player.cash >= cost;
-                const active = selectedHouses === h;
-                return (
-                  <button
-                    key={h}
-                    type="button"
-                    disabled={!ok}
-                    onClick={() => setSelectedHouses(h)}
-                    className={`relative min-h-[48px] py-2 px-1 rounded-2xl border-2 text-center transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                      active
-                        ? 'bg-emerald-500 border-emerald-700 text-white font-black shadow-md'
-                        : 'bg-[#FFFDF7] border-[#E2CCA8] text-[#3B2618] hover:border-amber-500 font-bold'
-                    }`}
-                  >
-                    <div className="text-[10px]">
-                      {h === 0 ? 'Đất' : `${h} Nhà`}
-                    </div>
-                    <div
-                      className={`font-num text-[11px] font-black ${
-                        active ? 'text-amber-100' : 'text-amber-800'
-                      }`}
-                    >
-                      {lockedByLap ? 'Vòng 2' : formatMoney(cost)}
-                    </div>
-                  </button>
-                );
-              })}
+            return (
+              <BuildTierCard
+                key={tier}
+                tier={tier}
+                label={tier === 0 ? 'Đất' : `Nhà Cấp ${tier}`}
+                priceLabel={formatMoney(tierIndividualCost)}
+                accentColor={accentColor}
+                mandatory={tier === 0}
+                checked={tier > 0 && selectedHouses >= tier}
+                lockedLabel={lockedByLap ? 'Vòng 2' : null}
+                disabled={disabled}
+                onClick={() => handleToggleTier(tier)}
+              />
+            );
+          })}
+        </div>
+      ) : (
+        /* Visual-First Isometric Beach Island Card (Zero Extra Text) */
+        <div className="flex justify-center">
+          <div className="modal360-tier-card modal360-tier-card-active w-[156px] rounded-xl overflow-hidden flex flex-col text-center">
+            <div
+              className="w-full py-1 px-2 text-xs font-display font-black text-white leading-tight drop-shadow-[0_1px_1px_rgba(7,89,133,0.75)]"
+              style={{
+                background: 'linear-gradient(180deg, #38BDF8 0%, #0284C7 100%)',
+              }}
+            >
+              Bãi Biển
             </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={!canAfford}
-              onClick={() => onBuy(selectedHouses)}
-              className="game-btn-emerald font-num min-h-[46px] py-2.5 px-3 rounded-2xl font-black text-xs disabled:opacity-40 cursor-pointer"
-            >
-              Mua · {formatMoney(totalCost)}
-            </button>
-            <button
-              type="button"
-              onClick={onSkip}
-              className="game-btn-cream min-h-[46px] py-2.5 px-3 rounded-2xl font-display font-black text-xs cursor-pointer"
-            >
-              Bỏ qua
-            </button>
+            <div className="relative h-[86px] bg-gradient-to-b from-[#DCEEFF] via-[#EAF4FF] to-[#BAE6FD] flex items-center justify-center">
+              <BeachIslandSVG className="w-24 h-20 drop-shadow-sm" />
+              <span className="absolute inset-x-4 bottom-1 py-[1px] rounded-md bg-[#4B443E]/92 border border-[#D4B078]/70 text-[#FFF8EB] text-[10px] font-black shadow">
+                Cần
+              </span>
+            </div>
+            <div className="w-full py-1 px-2 bg-gradient-to-b from-[#FCE8B2] to-[#F4D484] border-t border-[#D4A754] font-num text-xs font-black text-[#8A2C0F]">
+              {formatMoney(tile.price ?? 0)}
+            </div>
           </div>
         </div>
+      )}
+
+      {/* 360mobi Summary Strips ("Phí xây" & "Tiền còn lại") */}
+      <div className="space-y-1.5">
+        <div className="rounded-full bg-[#E8E2D4] border border-[#D3C8B2] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#3B2614]">
+          <span>{isProp ? 'Phí xây' : 'Giá mua'}</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#7A634A]" aria-hidden="true" />
+          <span className="font-num font-black text-[#2B180B]">
+            {formatMoney(totalCost)}
+          </span>
+        </div>
+
+        <div className="rounded-full bg-[#FBE8B6] border border-[#E2BF71] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A2E10]">
+          <span>Tiền còn lại</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#9A7130]" aria-hidden="true" />
+          <span
+            className={`font-num font-black ${
+              remainingCash < 0 ? 'text-rose-700' : 'text-emerald-800'
+            }`}
+          >
+            {formatMoney(remainingCash)}
+          </span>
+        </div>
       </div>
-    </div>
+
+      {/* Hero Golden-Orange 360mobi "Mua" CTA Button */}
+      <div className="pt-0.5 flex flex-col items-center gap-2">
+        <button
+          type="button"
+          disabled={!canAfford}
+          onClick={() => onBuy(selectedHouses)}
+          className="modal360-buy-btn w-full max-w-[280px] min-h-[52px] px-5 py-2.5 rounded-2xl flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          <span className="font-display font-black text-sm sm:text-base text-white drop-shadow-[0_1.5px_1px_rgba(59,25,4,0.95)]">
+            Mua
+          </span>
+          <CashNoteSVG className="w-8 h-6 shrink-0 drop-shadow-sm" />
+          <span className="font-num font-black text-xl sm:text-2xl text-[#3B1904] tracking-tight drop-shadow-[0_1px_0_rgba(255,250,220,0.7)]">
+            {formatMoney(totalCost)}
+          </span>
+        </button>
+
+        {/* Bottom Resulting Rent Preview ("Phí ➔ ...") */}
+        <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A321F]">
+          <span>Phí</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#8C7055]" aria-hidden="true" />
+          <span className="font-num font-black text-[#2B180B]">
+            {formatMoney(resultingRent)}
+          </span>
+        </div>
+      </div>
+    </PropertyActionModalShell>
   );
 };
 
-/* 2. COMPACT UPGRADE MODAL (Lap-gated: unlocks Level 3 & Kỳ Quan when passStartCount >= 1) */
+/* 2. 360MOBI UPGRADE MODAL (Lap-gated: unlocks Level 3 & Kỳ Quan when passStartCount >= 1) */
 interface UpgradeModalProps {
   tile: TileDefinition;
   property: PropertyState;
@@ -162,71 +380,145 @@ export const UpgradePropertyModal: React.FC<UpgradeModalProps> = ({
     player.cash,
     player.passStartCount,
   );
-  const houseOpts = options.filter((o) => !o.isLandmark);
-  const landmarkOpt = options.find((o) => o.isLandmark);
+  const accentColor = tile.group
+    ? COLOR_GROUP_META[tile.group].hex
+    : '#22C55E';
+
+  const defaultTarget = options[0]?.targetHouses ?? null;
+  const [selectedTarget, setSelectedTarget] = useState<number | null>(
+    defaultTarget,
+  );
+
+  const validOption =
+    options.find((o) => o.targetHouses === selectedTarget) ?? null;
+  const upgradeCost = validOption
+    ? validOption.cost
+    : selectedTarget
+      ? getBuildCostBetween(tile, property.houses, selectedTarget)
+      : 0;
+  const remainingCash = player.cash - upgradeCost;
+  const resultingRent =
+    tile.rents && selectedTarget !== null
+      ? tile.rents[Math.min(selectedTarget, LANDMARK_LEVEL)]
+      : tile.rents?.[Math.min(property.houses, LANDMARK_LEVEL)] ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2B1D16]/55 backdrop-blur-[3px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[332px] flex flex-col items-center gap-3 animate-modal-pop">
-        <TitleDeedCard tile={tile} property={property} owner={player} />
+    <PropertyActionModalShell
+      tile={tile}
+      subtitleBadge={
+        <span className="px-2 py-0.5 rounded-full bg-amber-300 text-[#3B1D06] text-[10px] font-black uppercase shadow shrink-0">
+          Nâng cấp
+        </span>
+      }
+      onClose={onSkip}
+    >
+      {/* 4 Isometric Upgrade Tier Cards (Nhà Cấp 1, Nhà Cấp 2, Nhà Cấp 3, Kỳ Quan) */}
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        {([1, 2, 3, 4] as const).map((lvl) => {
+          const alreadyOwned = property.houses >= lvl;
+          const lockedByLap = lvl >= 3 && !unlocked;
+          const lockedNeedThreeHouses =
+            lvl === 4 && unlocked && property.houses < 3;
+          const matchingOpt = options.find((o) => o.targetHouses === lvl);
+          const isChecked =
+            !alreadyOwned &&
+            selectedTarget !== null &&
+            lvl <= selectedTarget;
+          const disabled =
+            alreadyOwned ||
+            lockedByLap ||
+            lockedNeedThreeHouses ||
+            !matchingOpt;
 
-        <div className="w-full game-clay-card rounded-3xl p-3.5 space-y-2.5">
-          {houseOpts.length > 0 && (
-            <div className="grid grid-cols-1 gap-2">
-              {houseOpts.map((opt) => (
-                <button
-                  key={opt.targetHouses}
-                  type="button"
-                  onClick={() => onUpgrade(opt.targetHouses)}
-                  className="game-btn-emerald w-full min-h-[46px] py-2 px-3.5 rounded-2xl font-display font-black text-xs flex items-center justify-between cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Home className="w-4 h-4" aria-hidden="true" />
-                    Nhà Cấp {opt.targetHouses}
-                  </span>
-                  <span className="font-num text-amber-100 font-black">
-                    {formatMoney(opt.cost)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          const lockedLabel = lockedByLap
+            ? 'Vòng 2'
+            : lockedNeedThreeHouses
+              ? 'Cần đủ 3 nhà'
+              : null;
 
-          {landmarkOpt ? (
-            <button
-              type="button"
-              onClick={() => onUpgrade(LANDMARK_LEVEL)}
-              className="game-btn-gold font-num w-full min-h-[48px] py-2.5 px-4 rounded-2xl font-black text-sm flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Crown className="w-4 h-4" aria-hidden="true" />
-              Kỳ Quan · {formatMoney(landmarkOpt.cost)}
-            </button>
-          ) : !unlocked ? (
-            <div className="w-full py-2.5 px-3 rounded-2xl bg-[#EFE2CC] border border-[#D4B078] text-[#5C4332] text-xs font-bold flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-                Cấp 3 &amp; Kỳ Quan
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 text-[10px] font-black">
-                Mở vòng 2
-              </span>
-            </div>
-          ) : null}
+          return (
+            <BuildTierCard
+              key={lvl}
+              tier={lvl}
+              label={lvl === 4 ? 'Kỳ Quan' : `Nhà Cấp ${lvl}`}
+              priceLabel={formatMoney(getLevelBuildCost(tile, lvl))}
+              accentColor={accentColor}
+              alreadyOwned={alreadyOwned}
+              checked={isChecked}
+              lockedLabel={lockedLabel}
+              disabled={disabled}
+              onClick={() => {
+                if (matchingOpt) {
+                  setSelectedTarget(lvl);
+                }
+              }}
+            />
+          );
+        })}
+      </div>
 
+      {/* Summary Strips */}
+      <div className="space-y-1.5">
+        <div className="rounded-full bg-[#E8E2D4] border border-[#D3C8B2] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#3B2614]">
+          <span>Phí xây</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#7A634A]" aria-hidden="true" />
+          <span className="font-num font-black text-[#2B180B]">
+            {validOption ? formatMoney(upgradeCost) : '—'}
+          </span>
+        </div>
+
+        <div className="rounded-full bg-[#FBE8B6] border border-[#E2BF71] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A2E10]">
+          <span>Tiền còn lại</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#9A7130]" aria-hidden="true" />
+          <span
+            className={`font-num font-black ${
+              remainingCash < 0 ? 'text-rose-700' : 'text-emerald-800'
+            }`}
+          >
+            {formatMoney(remainingCash)}
+          </span>
+        </div>
+      </div>
+
+      {/* Golden-Orange CTA Button */}
+      <div className="pt-0.5 flex flex-col items-center gap-2">
+        {validOption ? (
+          <button
+            type="button"
+            onClick={() => onUpgrade(validOption.targetHouses)}
+            className="modal360-buy-btn w-full max-w-[280px] min-h-[52px] px-5 py-2.5 rounded-2xl flex items-center justify-center gap-2.5 cursor-pointer"
+          >
+            <span className="font-display font-black text-sm sm:text-base text-white drop-shadow-[0_1.5px_1px_rgba(59,25,4,0.95)]">
+              {validOption.isLandmark ? 'Xây Kỳ Quan' : 'Nâng cấp'}
+            </span>
+            <CashNoteSVG className="w-8 h-6 shrink-0 drop-shadow-sm" />
+            <span className="font-num font-black text-xl sm:text-2xl text-[#3B1904] tracking-tight drop-shadow-[0_1px_0_rgba(255,250,220,0.7)]">
+              {formatMoney(validOption.cost)}
+            </span>
+          </button>
+        ) : (
           <button
             type="button"
             onClick={onSkip}
-            className="game-btn-cream w-full min-h-[44px] py-2 rounded-2xl font-display font-black text-xs cursor-pointer"
+            className="game-btn-cream w-full max-w-[240px] min-h-[46px] px-5 py-2 rounded-2xl font-display font-black text-sm cursor-pointer"
           >
-            Bỏ qua
+            Đóng
           </button>
+        )}
+
+        <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A321F]">
+          <span>Phí mới</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#8C7055]" aria-hidden="true" />
+          <span className="font-num font-black text-[#2B180B]">
+            {formatMoney(resultingRent)}
+          </span>
         </div>
       </div>
-    </div>
+    </PropertyActionModalShell>
   );
 };
 
-/* 3. COMPACT BUYOUT MODAL (1.5x) */
+/* 3. 360MOBI BUYOUT MODAL (1.5x) */
 interface BuyoutModalProps {
   tile: TileDefinition;
   property: PropertyState;
@@ -246,33 +538,104 @@ export const BuyoutModal: React.FC<BuyoutModalProps> = ({
 }) => {
   const buyoutCost = calculateBuyoutCost(tile, property.houses);
   const canAfford = buyer.cash >= buyoutCost;
+  const remainingCash = buyer.cash - buyoutCost;
+  const accentColor = tile.group
+    ? COLOR_GROUP_META[tile.group].hex
+    : '#F59E0B';
+  const currentRent =
+    tile.rents?.[Math.min(property.houses, LANDMARK_LEVEL)] ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2B1D16]/55 backdrop-blur-[3px] flex items-center justify-center p-4">
-      <div className="w-full max-w-[332px] flex flex-col items-center gap-3 animate-modal-pop">
-        <TitleDeedCard tile={tile} property={property} owner={owner} />
+    <PropertyActionModalShell
+      tile={tile}
+      subtitleBadge={
+        <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black uppercase shadow shrink-0">
+          Mua lại ×1.5
+        </span>
+      }
+      onClose={onSkip}
+    >
+      {/* Current Owner Banner */}
+      <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#EFE7D6] border border-[#D4C3A3] text-xs">
+        <span className="font-bold text-[#5C4332]">Chủ hiện tại</span>
+        <span className="inline-flex items-center gap-1.5 font-display font-black text-[#2B1D16]">
+          <span
+            className="w-3 h-3 rounded-full border border-black/25"
+            style={{ backgroundColor: owner.color }}
+          />
+          {owner.name}
+        </span>
+      </div>
 
-        <div className="w-full game-clay-card rounded-3xl p-3.5">
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={!canAfford}
-              onClick={onBuyout}
-              className="game-btn-gold font-num min-h-[46px] py-2.5 px-3 rounded-2xl font-black text-xs disabled:opacity-40 cursor-pointer"
-            >
-              Mua lại · {formatMoney(buyoutCost)}
-            </button>
-            <button
-              type="button"
-              onClick={onSkip}
-              className="game-btn-cream min-h-[46px] py-2.5 px-3 rounded-2xl font-display font-black text-xs cursor-pointer"
-            >
-              Bỏ qua
-            </button>
-          </div>
+      {/* Current Built Tiers Preview */}
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        {([0, 1, 2, 3] as const).map((tier) => {
+          const built = property.houses >= tier;
+          const cost =
+            tier === 0 ? (tile.price ?? 0) : getLevelBuildCost(tile, tier);
+          return (
+            <BuildTierCard
+              key={tier}
+              tier={tier}
+              label={tier === 0 ? 'Đất' : `Nhà Cấp ${tier}`}
+              priceLabel={formatMoney(cost)}
+              accentColor={accentColor}
+              alreadyOwned={built}
+              disabled
+            />
+          );
+        })}
+      </div>
+
+      {/* Summary Strips */}
+      <div className="space-y-1.5">
+        <div className="rounded-full bg-[#E8E2D4] border border-[#D3C8B2] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#3B2614]">
+          <span>Phí mua lại</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#7A634A]" aria-hidden="true" />
+          <span className="font-num font-black text-[#B91C1C]">
+            {formatMoney(buyoutCost)}
+          </span>
+        </div>
+
+        <div className="rounded-full bg-[#FBE8B6] border border-[#E2BF71] px-4 py-1.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A2E10]">
+          <span>Tiền còn lại</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#9A7130]" aria-hidden="true" />
+          <span
+            className={`font-num font-black ${
+              remainingCash < 0 ? 'text-rose-700' : 'text-emerald-800'
+            }`}
+          >
+            {formatMoney(remainingCash)}
+          </span>
         </div>
       </div>
-    </div>
+
+      {/* Golden-Orange "Mua lại" Button */}
+      <div className="pt-0.5 flex flex-col items-center gap-2">
+        <button
+          type="button"
+          disabled={!canAfford}
+          onClick={onBuyout}
+          className="modal360-buy-btn w-full max-w-[280px] min-h-[52px] px-5 py-2.5 rounded-2xl flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+        >
+          <span className="font-display font-black text-sm sm:text-base text-white drop-shadow-[0_1.5px_1px_rgba(59,25,4,0.95)]">
+            Mua lại
+          </span>
+          <CashNoteSVG className="w-8 h-6 shrink-0 drop-shadow-sm" />
+          <span className="font-num font-black text-xl sm:text-2xl text-[#3B1904] tracking-tight drop-shadow-[0_1px_0_rgba(255,250,220,0.7)]">
+            {formatMoney(buyoutCost)}
+          </span>
+        </button>
+
+        <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold text-[#4A321F]">
+          <span>Phí hiện tại</span>
+          <ArrowRight className="w-3.5 h-3.5 text-[#8C7055]" aria-hidden="true" />
+          <span className="font-num font-black text-[#2B180B]">
+            {formatMoney(currentRent)}
+          </span>
+        </div>
+      </div>
+    </PropertyActionModalShell>
   );
 };
 
@@ -342,13 +705,17 @@ export const CardModal: React.FC<CardModalProps> = ({
   );
 };
 
-/* 5. PROPERTY MANAGER & DEBT RESOLUTION MODAL (Direct Sell Outright — 50% Refund) */
+/* 5. PROPERTY MANAGER & DEBT RESOLUTION MODAL (Flexible Sell Levels OR Full Land — 100% Refund) */
 interface PropertyManagerModalProps {
   player: Player;
   tiles: TileDefinition[];
   properties: Record<number, PropertyState>;
   debt: DebtContext | null;
-  onSellProperty: (tileId: number) => void;
+  onSellAsset: (
+    tileIndex: number,
+    levelsToSell: number,
+    sellLand: boolean,
+  ) => void;
   onResolveDebt?: () => void;
   onDeclareBankrupt?: () => void;
   onClose: () => void;
@@ -359,12 +726,12 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
   tiles,
   properties,
   debt,
-  onSellProperty,
+  onSellAsset,
   onResolveDebt,
   onDeclareBankrupt,
   onClose,
 }) => {
-  const [confirmTileId, setConfirmTileId] = useState<number | null>(null);
+  const [expandedTileId, setExpandedTileId] = useState<number | null>(null);
   const isDebtMode = Boolean(debt && debt.playerId === player.id);
   const owned = getOwnedTiles(player.id, tiles, properties);
   const canRecover = calculateMaxLiquidatableCash(player, tiles, properties) >= 0;
@@ -464,78 +831,99 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
                 ownsFullGroup(player.id, tile.group, tiles, properties);
               const isLandmark = (st?.houses ?? 0) >= LANDMARK_LEVEL;
               const sellOk = canSellProperty(player.id, tile.id, tiles, properties);
-              const refund = getSellPropertyRefund(tile, st?.houses ?? 0);
-              const isConfirming = confirmTileId === tile.id;
+              const houses = st?.houses ?? 0;
+              const refundAll = getSellPropertyRefund(tile, houses);
+              const sellOptions = getSellAssetOptions(tile, houses);
+              const isExpanded = expandedTileId === tile.id;
 
               return (
                 <div
                   key={tile.id}
-                  className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm"
+                  className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] px-3 py-2.5 flex flex-col gap-2 shadow-sm"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="w-3.5 h-9 rounded-lg shrink-0 border border-black/15"
-                      style={{
-                        backgroundColor: groupMeta ? groupMeta.hex : '#0284C7',
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-black text-[#2B1D16]">
-                        <span className="truncate">{tile.name}</span>
-                        {isMono && (
-                          <span className="font-num px-1.5 rounded bg-amber-200 text-amber-900 text-[9px] font-black shrink-0">
-                            ×2
-                          </span>
-                        )}
-                        {isLandmark && (
-                          <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                        )}
-                      </div>
-                      <div className="font-num text-[11px] font-bold text-[#6F5643]">
-                        {formatMoney(tile.price ?? 0)}
-                        {st && st.houses > 0
-                          ? ` · ${isLandmark ? 'Kỳ Quan' : `${st.houses} Nhà`}`
-                          : ''}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-3.5 h-9 rounded-lg shrink-0 border border-black/15"
+                        style={{
+                          backgroundColor: groupMeta ? groupMeta.hex : '#0284C7',
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-black text-[#2B1D16]">
+                          <span className="truncate">{tile.name}</span>
+                          {isMono && (
+                            <span className="font-num px-1.5 rounded bg-amber-200 text-amber-900 text-[9px] font-black shrink-0">
+                              ×2
+                            </span>
+                          )}
+                          {isLandmark && (
+                            <Crown className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="font-num text-[11px] font-bold text-[#6F5643]">
+                          {formatMoney(tile.price ?? 0)}
+                          {houses > 0
+                            ? ` · ${isLandmark ? 'Kỳ Quan' : `${houses} Nhà`}`
+                            : ' · Đất trống'}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {sellOk && !isConfirming && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmTileId(tile.id)}
-                        className="font-num inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 border-2 border-rose-300 text-rose-800 text-xs font-black transition cursor-pointer"
-                      >
-                        <Coins className="w-3.5 h-3.5" aria-hidden="true" />
-                        Bán (+{formatMoney(refund)})
-                      </button>
-                    )}
-
-                    {sellOk && isConfirming && (
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      {sellOk && !isExpanded && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setConfirmTileId(null);
-                            onSellProperty(tile.id);
-                          }}
-                          className="game-btn-crimson font-num inline-flex items-center gap-1 min-h-[42px] px-3 py-1.5 rounded-xl text-xs font-black cursor-pointer"
+                          onClick={() => setExpandedTileId(tile.id)}
+                          className="font-num inline-flex items-center gap-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 border-2 border-rose-300 text-rose-800 text-xs font-black transition cursor-pointer"
                         >
-                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                          Bán +{formatMoney(refund)}
+                          <Coins className="w-3.5 h-3.5" aria-hidden="true" />
+                          {houses > 0
+                            ? `Bán (+${formatMoney(sellOptions[0]?.refund ?? refundAll)}~${formatMoney(refundAll)})`
+                            : `Bán (+${formatMoney(refundAll)})`}
                         </button>
+                      )}
+
+                      {sellOk && isExpanded && (
                         <button
                           type="button"
-                          onClick={() => setConfirmTileId(null)}
-                          aria-label="Hủy bán đất"
-                          className="game-btn-cream w-10 h-10 rounded-xl flex items-center justify-center cursor-pointer"
+                          onClick={() => setExpandedTileId(null)}
+                          aria-label="Đóng tùy chọn bán"
+                          className="game-btn-cream w-9 h-9 rounded-xl flex items-center justify-center cursor-pointer"
                         >
                           <X className="w-4 h-4" aria-hidden="true" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
+
+                  {sellOk && isExpanded && (
+                    <div className="pt-1.5 border-t border-dashed border-[#D8C5A5] flex flex-wrap gap-1.5">
+                      {sellOptions.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => {
+                            onSellAsset(tile.id, opt.levelsToSell, opt.sellLand);
+                            if (opt.sellLand) setExpandedTileId(null);
+                          }}
+                          className={`font-num inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
+                            opt.sellLand
+                              ? 'game-btn-crimson'
+                              : 'bg-amber-100 hover:bg-amber-200 border-2 border-amber-400 text-[#451A03]'
+                          }`}
+                        >
+                          {opt.sellLand && (
+                            <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{opt.label}</span>
+                          <span className="opacity-95">
+                            +{formatMoney(opt.refund)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -546,327 +934,7 @@ export const PropertyManagerModal: React.FC<PropertyManagerModalProps> = ({
   );
 };
 
-/* 6. COMPACT TRADE MODAL */
-interface TradeModalProps {
-  human: Player;
-  bots: Player[];
-  tiles: TileDefinition[];
-  properties: Record<number, PropertyState>;
-  onSubmitTrade: (offer: TradeOffer) => { accepted: boolean; reason: string };
-  onClose: () => void;
-}
-
-export const TradeModal: React.FC<TradeModalProps> = ({
-  human,
-  bots,
-  tiles,
-  properties,
-  onSubmitTrade,
-  onClose,
-}) => {
-  const activeBots = bots.filter((b) => !b.bankrupt);
-  const [targetBotId, setTargetBotId] = useState<string>(
-    activeBots[0]?.id ?? '',
-  );
-  const [offerTileIds, setOfferTileIds] = useState<number[]>([]);
-  const [requestTileIds, setRequestTileIds] = useState<number[]>([]);
-  const [offerCash, setOfferCash] = useState<number>(0);
-  const [requestCash, setRequestCash] = useState<number>(0);
-  const [offerJailCards, setOfferJailCards] = useState<number>(0);
-  const [requestJailCards, setRequestJailCards] = useState<number>(0);
-  const [feedback, setFeedback] = useState<{
-    accepted: boolean;
-    reason: string;
-  } | null>(null);
-
-  const targetBot = activeBots.find((b) => b.id === targetBotId);
-  const humanTradable = tiles.filter((t) =>
-    canTradeTile(human.id, t.id, tiles, properties),
-  );
-  const botTradable = targetBot
-    ? tiles.filter((t) => canTradeTile(targetBot.id, t.id, tiles, properties))
-    : [];
-
-  const toggleId = (
-    id: number,
-    list: number[],
-    setter: React.Dispatch<React.SetStateAction<number[]>>,
-  ) => {
-    setFeedback(null);
-    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
-  };
-
-  const hasContent =
-    offerTileIds.length > 0 ||
-    requestTileIds.length > 0 ||
-    offerCash > 0 ||
-    requestCash > 0 ||
-    offerJailCards > 0 ||
-    requestJailCards > 0;
-
-  const handlePropose = () => {
-    if (!targetBot || !hasContent) return;
-    const res = onSubmitTrade({
-      fromPlayerId: human.id,
-      toPlayerId: targetBot.id,
-      offerTileIds,
-      requestTileIds,
-      offerCash,
-      requestCash,
-      offerJailCards,
-      requestJailCards,
-    });
-    setFeedback(res);
-    if (res.accepted) {
-      setTimeout(() => onClose(), 800);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-[#2B1D16]/60 backdrop-blur-[3px] flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-xl max-h-[88dvh] game-clay-card rounded-3xl flex flex-col overflow-hidden animate-modal-pop">
-        <div className="game-modal-header px-4 sm:px-5 py-3.5 flex items-center justify-between">
-          <h3 className="font-display text-sm sm:text-base font-black flex items-center gap-2">
-            <ArrowLeftRight className="w-4 h-4 text-amber-300" aria-hidden="true" />
-            Giao Dịch
-          </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Đóng giao dịch"
-            className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="p-3.5 sm:p-4 overflow-y-auto thin-scroll space-y-3">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {activeBots.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => {
-                  setTargetBotId(b.id);
-                  setRequestTileIds([]);
-                  setRequestCash(0);
-                  setRequestJailCards(0);
-                  setFeedback(null);
-                }}
-                className={`font-num inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-xl border-2 text-xs font-extrabold transition cursor-pointer ${
-                  targetBotId === b.id
-                    ? 'bg-amber-400 border-amber-600 text-[#3B1D06]'
-                    : 'bg-[#FFFDF7] border-[#E2CCA8] text-[#5C4332]'
-                }`}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full"
-                  style={{ backgroundColor: b.color }}
-                />
-                {b.name} · {formatMoney(b.cash)}
-              </button>
-            ))}
-          </div>
-
-          {targetBot && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-3 space-y-2.5">
-                <div className="font-display text-xs font-black text-amber-800">
-                  Bạn đưa
-                </div>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto thin-scroll pr-1">
-                  {humanTradable.length === 0 ? (
-                    <div className="text-[11px] text-[#8C7055]">—</div>
-                  ) : (
-                    humanTradable.map((t) => {
-                      const active = offerTileIds.includes(t.id);
-                      const col = t.group
-                        ? COLOR_GROUP_META[t.group].hex
-                        : '#0284C7';
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() =>
-                            toggleId(t.id, offerTileIds, setOfferTileIds)
-                          }
-                          className={`w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer ${
-                            active
-                              ? 'bg-amber-200 border-amber-500 text-[#2B1D16] font-black'
-                              : 'bg-[#F8EFE0] border-[#E2CCA8] text-[#4A3425] font-semibold'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 truncate">
-                            <span
-                              className="w-2.5 h-2.5 rounded-sm shrink-0"
-                              style={{ backgroundColor: col }}
-                            />
-                            <span className="truncate">{t.name}</span>
-                          </span>
-                          <span className="font-num text-[10px] font-bold text-[#6F5643] shrink-0">
-                            {formatMoney(t.price ?? 0)}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#5C4332] font-bold flex justify-between mb-1">
-                    <span>Tiền</span>
-                    <strong className="font-num text-emerald-700">
-                      {formatMoney(offerCash)}
-                    </strong>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.max(0, human.cash)}
-                    step={100}
-                    value={offerCash}
-                    onChange={(e) => {
-                      setFeedback(null);
-                      setOfferCash(Number(e.target.value));
-                    }}
-                    className="w-full accent-amber-600"
-                  />
-                </div>
-                {human.jailFreeCards > 0 && (
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#3B2618] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={offerJailCards > 0}
-                      onChange={(e) =>
-                        setOfferJailCards(e.target.checked ? 1 : 0)
-                      }
-                      className="accent-amber-600"
-                    />
-                    <KeyRound className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    Thẻ Ra Tù
-                  </label>
-                )}
-              </div>
-
-              <div className="rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] p-3 space-y-2.5">
-                <div className="font-display text-xs font-black text-sky-800">
-                  {targetBot.name} đưa
-                </div>
-                <div className="space-y-1.5 max-h-36 overflow-y-auto thin-scroll pr-1">
-                  {botTradable.length === 0 ? (
-                    <div className="text-[11px] text-[#8C7055]">—</div>
-                  ) : (
-                    botTradable.map((t) => {
-                      const active = requestTileIds.includes(t.id);
-                      const col = t.group
-                        ? COLOR_GROUP_META[t.group].hex
-                        : '#0284C7';
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() =>
-                            toggleId(t.id, requestTileIds, setRequestTileIds)
-                          }
-                          className={`w-full min-h-[38px] flex items-center justify-between px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer ${
-                            active
-                              ? 'bg-sky-200 border-sky-500 text-[#2B1D16] font-black'
-                              : 'bg-[#F8EFE0] border-[#E2CCA8] text-[#4A3425] font-semibold'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 truncate">
-                            <span
-                              className="w-2.5 h-2.5 rounded-sm shrink-0"
-                              style={{ backgroundColor: col }}
-                            />
-                            <span className="truncate">{t.name}</span>
-                          </span>
-                          <span className="font-num text-[10px] font-bold text-[#6F5643] shrink-0">
-                            {formatMoney(t.price ?? 0)}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-                <div>
-                  <div className="text-[11px] text-[#5C4332] font-bold flex justify-between mb-1">
-                    <span>Tiền</span>
-                    <strong className="font-num text-sky-700">
-                      {formatMoney(requestCash)}
-                    </strong>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={Math.max(0, targetBot.cash)}
-                    step={100}
-                    value={requestCash}
-                    onChange={(e) => {
-                      setFeedback(null);
-                      setRequestCash(Number(e.target.value));
-                    }}
-                    className="w-full accent-sky-600"
-                  />
-                </div>
-                {targetBot.jailFreeCards > 0 && (
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-[#3B2618] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={requestJailCards > 0}
-                      onChange={(e) =>
-                        setRequestJailCards(e.target.checked ? 1 : 0)
-                      }
-                      className="accent-sky-600"
-                    />
-                    <KeyRound className="w-3.5 h-3.5 text-emerald-600" aria-hidden="true" />
-                    Thẻ Ra Tù
-                  </label>
-                )}
-              </div>
-            </div>
-          )}
-
-          {feedback && (
-            <div
-              className={`rounded-2xl px-3.5 py-2 text-xs font-black border-2 flex items-center gap-2 ${
-                feedback.accepted
-                  ? 'bg-emerald-100 border-emerald-400 text-emerald-900'
-                  : 'bg-rose-100 border-rose-400 text-rose-900'
-              }`}
-            >
-              {feedback.accepted ? (
-                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <X className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
-              <span>{feedback.reason}</span>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="game-btn-cream min-h-[44px] px-4 py-2 rounded-2xl font-display text-xs font-black cursor-pointer"
-            >
-              Đóng
-            </button>
-            <button
-              type="button"
-              disabled={!hasContent || !targetBot || feedback?.accepted}
-              onClick={handlePropose}
-              className="game-btn-gold min-h-[44px] px-5 py-2 rounded-2xl font-display font-black text-xs disabled:opacity-40 cursor-pointer"
-            >
-              Đề nghị
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* 7. ULTRA-CONCISE QUICK RULES MODAL */
+/* 6. ULTRA-CONCISE QUICK RULES MODAL */
 export const QuickRulesModal: React.FC<{ onClose: () => void }> = ({
   onClose,
 }) => {
@@ -874,7 +942,7 @@ export const QuickRulesModal: React.FC<{ onClose: () => void }> = ({
     {
       icon: <Home className="w-4 h-4 text-emerald-600" aria-hidden="true" />,
       label: 'Xây theo vòng',
-      text: 'Vòng 1 tối đa 2 nhà · Qua Xuất Phát mở Cấp 3 & Kỳ Quan.',
+      text: 'Vòng 1 tối đa 2 nhà · Vòng 2+ mở Nhà 3, cần đủ 3 nhà để lên Kỳ Quan.',
     },
     {
       icon: <ShieldCheck className="w-4 h-4 text-rose-600" aria-hidden="true" />,
@@ -923,130 +991,6 @@ export const QuickRulesModal: React.FC<{ onClose: () => void }> = ({
               </div>
             </div>
           ))}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* 8. GAME OVER MODAL */
-const VICTORY_LABELS: Record<VictoryReason, string> = {
-  triple_monopoly: '3 CỤM MÀU',
-  full_line: 'TRỌN 1 CẠNH',
-  all_beaches: 'ĐỦ 4 BÃI BIỂN',
-  bankruptcy: 'PHÁ SẢN',
-};
-
-interface GameOverModalProps {
-  players: Player[];
-  winnerId: string | null;
-  winnerReason: VictoryReason | null;
-  humanId: string;
-  tiles: TileDefinition[];
-  properties: Record<number, PropertyState>;
-  turnNumber: number;
-  onPlayAgain: () => void;
-  onBackHome: () => void;
-}
-
-export const GameOverModal: React.FC<GameOverModalProps> = ({
-  players,
-  winnerId,
-  winnerReason,
-  humanId,
-  tiles,
-  properties,
-  turnNumber,
-  onPlayAgain,
-  onBackHome,
-}) => {
-  const winner = players.find((p) => p.id === winnerId);
-  const humanWon = winnerId === humanId;
-
-  const ranked = [...players].sort((a, b) => {
-    if (a.id === winnerId) return -1;
-    if (b.id === winnerId) return 1;
-    if (a.bankrupt !== b.bankrupt) return a.bankrupt ? 1 : -1;
-    return (
-      calculateNetWorth(b, tiles, properties) -
-      calculateNetWorth(a, tiles, properties)
-    );
-  });
-
-  return (
-    <div className="fixed inset-0 z-50 bg-[#2B1D16]/65 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-sm game-clay-card rounded-3xl overflow-hidden text-center animate-modal-pop">
-        <div className="game-modal-header px-5 py-4 flex flex-col items-center">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-amber-100 flex items-center justify-center text-[#3B1D06] shadow-lg mb-2">
-            <Trophy className="w-8 h-8" aria-hidden="true" />
-          </div>
-          {winnerReason && (
-            <div className="font-num inline-block px-3 py-0.5 rounded-full bg-amber-400 text-[#3B1D06] text-[10px] font-black tracking-wider mb-1">
-              {VICTORY_LABELS[winnerReason]} · Lượt {turnNumber}
-            </div>
-          )}
-          <h2 className="font-display text-2xl font-black text-[#FFF8EB]">
-            {humanWon ? 'Chiến Thắng!' : `${winner?.name ?? 'Bot'} Thắng!`}
-          </h2>
-        </div>
-
-        <div className="p-5">
-          <div className="space-y-2 text-left">
-            {ranked.map((p, idx) => (
-              <div
-                key={p.id}
-                className="flex items-center justify-between px-3 py-2 rounded-2xl bg-[#FFFDF7] border-2 border-[#E2CCA8] text-xs"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-num font-black text-amber-700 w-5 shrink-0">
-                    #{idx + 1}
-                  </span>
-                  <div
-                    className="w-8 h-8 rounded-xl overflow-hidden border-2 shrink-0 bg-[#FFF8EB]"
-                    style={{ borderColor: p.color }}
-                  >
-                    <ChibiAvatarSVG
-                      icon={p.icon}
-                      color={p.color}
-                      className="w-7 h-7"
-                    />
-                  </div>
-                  <span className="font-extrabold text-[#2B1D16] truncate">
-                    {p.name}
-                  </span>
-                </div>
-                <span
-                  className={
-                    p.bankrupt
-                      ? 'text-rose-600 font-black shrink-0'
-                      : 'font-num text-emerald-700 font-black shrink-0'
-                  }
-                >
-                  {p.bankrupt
-                    ? 'Phá sản'
-                    : formatMoney(calculateNetWorth(p, tiles, properties))}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-5 grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={onPlayAgain}
-              className="game-btn-gold inline-flex items-center justify-center gap-1.5 min-h-[46px] py-2.5 rounded-2xl font-display font-black text-xs cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              Chơi lại
-            </button>
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="game-btn-cream min-h-[46px] py-2.5 rounded-2xl font-display font-black text-xs cursor-pointer"
-            >
-              Trang chủ
-            </button>
-          </div>
         </div>
       </div>
     </div>

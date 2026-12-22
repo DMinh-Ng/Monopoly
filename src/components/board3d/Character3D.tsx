@@ -1,8 +1,25 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Player, TokenIconId } from '../../types/game';
-import { getTokenWorldPosition, TILE_TOP_Y } from './boardLayout';
+import {
+  getTilePosition,
+  getTokenWorldPosition,
+  TILE_TOP_Y,
+} from './boardLayout';
+import {
+  advanceMotionToNow,
+  CharacterMotionState,
+  enqueueMovementSteps,
+  getChibiFacingYaw,
+  getStepTargetYaw,
+  SLOT_ADJUST_DURATION_MS,
+} from './characterTimeline';
+
+export interface PlayerMoveTiming {
+  eventTimeMs: number;
+  gateTimeMs: number;
+}
 
 interface Character3DProps {
   player: Player;
@@ -10,14 +27,12 @@ interface Character3DProps {
   slotCount: number;
   isCurrentTurn: boolean;
   botSpeed: 1 | 2;
+  moveGateTimeRef?: React.MutableRefObject<number>;
+  playerMoveTimingRef?: React.MutableRefObject<Record<string, PlayerMoveTiming>>;
+  onTileStep?: (tileId: number) => void;
 }
 
-function getChibiFacingYaw(tileId: number): number {
-  if (tileId >= 0 && tileId <= 7) return -Math.PI / 5;
-  if (tileId >= 8 && tileId <= 15) return Math.PI / 3;
-  if (tileId >= 16 && tileId <= 23) return Math.PI / 3;
-  return Math.PI / 5;
-}
+const BOARD_TILE_COUNT = 32;
 
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -200,6 +215,9 @@ export const Character3D: React.FC<Character3DProps> = ({
   slotCount,
   isCurrentTurn,
   botSpeed,
+  moveGateTimeRef,
+  playerMoveTimingRef,
+  onTileStep,
 }) => {
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
@@ -216,75 +234,220 @@ export const Character3D: React.FC<Character3DProps> = ({
   );
   const targetYaw = getChibiFacingYaw(player.position);
 
-  const animRef = useRef({
-    startX: targetX,
-    startZ: targetZ,
-    endX: targetX,
-    endZ: targetZ,
+  const targetPosRef = useRef<[number, number]>([targetX, targetZ]);
+  targetPosRef.current = [targetX, targetZ];
+  const targetYawRef = useRef<number>(targetYaw);
+  targetYawRef.current = targetYaw;
+  const playerPosRef = useRef<number>(player.position);
+  playerPosRef.current = player.position;
+
+  const onTileStepRef = useRef(onTileStep);
+  onTileStepRef.current = onTileStep;
+  const botSpeedRef = useRef(botSpeed);
+  botSpeedRef.current = botSpeed;
+
+  const queuedTileRef = useRef<number>(player.position);
+  const prevPendingTravelRef = useRef<boolean>(player.pendingTravel);
+
+  const motionRef = useRef<CharacterMotionState>({
     curX: targetX,
     curZ: targetZ,
+    endX: targetX,
+    endZ: targetZ,
     curYaw: targetYaw,
     targetYaw,
-    progress: 1,
-    hopHeight: 0,
-    duration: 0.16,
+    activeStep: null,
+    queue: [],
   });
 
+  // Snap immediately onto exact spawn tile coordinate on mount (prevents rematch walk-back!)
+  useLayoutEffect(() => {
+    const m = motionRef.current;
+    m.curX = targetX;
+    m.curZ = targetZ;
+    m.endX = targetX;
+    m.endZ = targetZ;
+    m.curYaw = targetYaw;
+    m.targetYaw = targetYaw;
+    m.activeStep = null;
+    m.queue = [];
+    queuedTileRef.current = player.position;
+    if (rootRef.current) {
+      rootRef.current.position.set(targetX, TILE_TOP_Y, targetZ);
+    }
+    if (bodyRef.current) {
+      bodyRef.current.rotation.y = targetYaw;
+    }
+    // Intentionally run once on mount for fresh spawn / rematch remount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Immediately catch up to real wall-clock position the instant the tab becomes visible again
   useEffect(() => {
-    const a = animRef.current;
-    const dx = targetX - a.curX;
-    const dz = targetZ - a.curZ;
-    const dist = Math.hypot(dx, dz);
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.hidden) return;
+      const m = motionRef.current;
+      const res = advanceMotionToNow(m, performance.now(), targetPosRef.current, 0);
+      if (!res.isMoving && m.queue.length === 0) {
+        m.curYaw = targetYawRef.current;
+        m.targetYaw = targetYawRef.current;
+      }
+      if (rootRef.current) {
+        const y =
+          res.isMoving && m.activeStep
+            ? TILE_TOP_Y + Math.sin(res.progress * Math.PI) * m.activeStep.hopHeight
+            : TILE_TOP_Y;
+        rootRef.current.position.set(m.curX, y, m.curZ);
+      }
+      if (bodyRef.current) {
+        bodyRef.current.rotation.y = m.curYaw;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
 
-    a.targetYaw = targetYaw;
+  // Enqueue wall-clock tile-by-tile movement synchronously in useLayoutEffect BEFORE any useFrame ticks!
+  useLayoutEffect(() => {
+    const m = motionRef.current;
+    const now = performance.now();
+    const fromTile = queuedTileRef.current;
+    const toTile =
+      ((Math.floor(player.position) % BOARD_TILE_COUNT) + BOARD_TILE_COUNT) %
+      BOARD_TILE_COUNT;
 
-    if (dist > 0.01) {
-      a.startX = a.curX;
-      a.startZ = a.curZ;
-      a.endX = targetX;
-      a.endZ = targetZ;
-      a.progress = 0;
+    if (toTile !== fromTile) {
+      // Only fly directly when launching from Tile 24 (Bến Xe / Du Lịch)
+      const isTravelFlight = prevPendingTravelRef.current && !player.pendingTravel;
+      const perPlayerTiming = playerMoveTimingRef?.current?.[player.id];
+      const eventTimeMs = perPlayerTiming ? perPlayerTiming.eventTimeMs : now;
+      const gateTimeMs = isTravelFlight
+        ? 0
+        : perPlayerTiming
+          ? perPlayerTiming.gateTimeMs
+          : (moveGateTimeRef?.current ?? 0);
 
-      if (dist > 2.4) {
-        a.targetYaw = Math.atan2(dx, dz);
-        a.hopHeight = 2.4;
-        a.duration = 0.48 / botSpeed;
-      } else if (dist > 0.55) {
-        a.targetYaw = Math.atan2(dx, dz);
-        a.hopHeight = 0.6;
-        a.duration = 0.165 / botSpeed;
-      } else {
-        a.hopHeight = 0.08;
-        a.duration = 0.14;
+      enqueueMovementSteps({
+        motion: m,
+        fromTile,
+        toTile,
+        boardLength: BOARD_TILE_COUNT,
+        targetX,
+        targetZ,
+        slotCount,
+        isFlight: isTravelFlight,
+        speedMult: botSpeedRef.current,
+        nowMs: now,
+        eventTimeMs,
+        gateTimeMs,
+        getTileCenter: getTilePosition,
+      });
+
+      queuedTileRef.current = toTile;
+    } else if (m.queue.length > 0) {
+      const last = m.queue[m.queue.length - 1];
+      if (last && last.tileId === toTile) {
+        const [syncX, syncZ] =
+          last.isFlight && slotCount <= 1 ? getTilePosition(toTile) : [targetX, targetZ];
+        last.x = syncX;
+        last.z = syncZ;
+      }
+    } else if (m.activeStep && m.activeStep.tileId === toTile) {
+      // Keep active landing endpoint synced if slotCount updated mid-flight/hop
+      const [syncX, syncZ] =
+        m.activeStep.isFlight && slotCount <= 1
+          ? getTilePosition(toTile)
+          : [targetX, targetZ];
+      m.activeStep.x = syncX;
+      m.activeStep.z = syncZ;
+      m.endX = syncX;
+      m.endZ = syncZ;
+    } else {
+      advanceMotionToNow(m, now, undefined, 0);
+      const dist = Math.hypot(targetX - m.endX, targetZ - m.endZ);
+      if (dist > 0.02) {
+        m.queue.push({
+          tileId: toTile,
+          startX: m.curX,
+          startZ: m.curZ,
+          x: targetX,
+          z: targetZ,
+          startMs: now,
+          endMs: now + SLOT_ADJUST_DURATION_MS,
+          hopHeight: 0.05,
+          targetYaw: getStepTargetYaw(m.curX, m.curZ, targetX, targetZ, toTile, true),
+          isFlight: false,
+          isSlotAdjust: true,
+        });
       }
     }
-  }, [targetX, targetZ, targetYaw, botSpeed]);
+
+    // Advance immediately so hidden-tab / already-elapsed steps snap before paint
+    const res = advanceMotionToNow(m, now, [targetX, targetZ], 0);
+    if (rootRef.current) {
+      const y =
+        res.isMoving && m.activeStep
+          ? TILE_TOP_Y + Math.sin(res.progress * Math.PI) * m.activeStep.hopHeight
+          : TILE_TOP_Y;
+      rootRef.current.position.set(m.curX, y, m.curZ);
+    }
+    if (bodyRef.current) {
+      bodyRef.current.rotation.y = m.curYaw;
+    }
+
+    prevPendingTravelRef.current = player.pendingTravel;
+  }, [
+    player.id,
+    player.position,
+    player.pendingTravel,
+    targetX,
+    targetZ,
+    slotCount,
+    moveGateTimeRef,
+    playerMoveTimingRef,
+  ]);
 
   useFrame((state, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    const a = animRef.current;
+    const m = motionRef.current;
     const elapsed = state.clock.elapsedTime;
+    const now = performance.now();
     let y = TILE_TOP_Y;
     let limbSwing = 0;
     let scaleY = 1;
     let scaleXZ = 1;
 
-    if (a.progress < 1) {
-      a.progress = Math.min(1, a.progress + delta / Math.max(0.05, a.duration));
-      const t = a.progress;
-      const smooth = t * t * (3 - 2 * t);
-      a.curX = THREE.MathUtils.lerp(a.startX, a.endX, smooth);
-      a.curZ = THREE.MathUtils.lerp(a.startZ, a.endZ, smooth);
+    const advance = advanceMotionToNow(m, now, targetPosRef.current);
+    for (const landedTileId of advance.recentlyLandedTiles) {
+      onTileStepRef.current?.(landedTileId);
+    }
+
+    if (advance.isMoving && m.activeStep) {
+      const t = advance.progress;
       const arc = Math.sin(t * Math.PI);
-      y = TILE_TOP_Y + arc * a.hopHeight;
+      y = TILE_TOP_Y + arc * m.activeStep.hopHeight;
       limbSwing = Math.sin(t * Math.PI * 2) * 0.9;
       // Cartoon squash-and-stretch during hop!
       scaleY = 1 + arc * 0.14 - (t > 0.85 ? (1 - t) * 0.45 : 0);
       scaleXZ = 1 / Math.sqrt(Math.max(0.75, scaleY));
+    } else if (
+      m.queue.length > 0 ||
+      queuedTileRef.current !==
+        (((Math.floor(playerPosRef.current) % BOARD_TILE_COUNT) +
+          BOARD_TILE_COUNT) %
+          BOARD_TILE_COUNT)
+    ) {
+      // Hold smoothly at current position while steps are waiting for dice gate
+      m.curX = m.endX;
+      m.curZ = m.endZ;
     } else {
-      a.curX = a.endX;
-      a.curZ = a.endZ;
-      a.targetYaw = targetYaw;
+      // Strictly anchored to destination tile when fully idle (never drifts onto grass!)
+      m.endX = targetPosRef.current[0];
+      m.endZ = targetPosRef.current[1];
+      m.curX = m.endX;
+      m.curZ = m.endZ;
+      m.targetYaw = targetYaw;
       // Friendly breathing idle for all characters; lively cheer hop for active player!
       if (isCurrentTurn) {
         const bounce = Math.abs(Math.sin(elapsed * 4.0));
@@ -299,13 +462,13 @@ export const Character3D: React.FC<Character3DProps> = ({
       }
     }
 
-    a.curYaw = lerpAngle(a.curYaw, a.targetYaw, Math.min(1, delta * 14));
+    m.curYaw = lerpAngle(m.curYaw, m.targetYaw, Math.min(1, delta * 18));
 
     if (rootRef.current) {
-      rootRef.current.position.set(a.curX, y, a.curZ);
+      rootRef.current.position.set(m.curX, y, m.curZ);
     }
     if (bodyRef.current) {
-      bodyRef.current.rotation.y = a.curYaw;
+      bodyRef.current.rotation.y = m.curYaw;
       bodyRef.current.scale.set(scaleXZ, scaleY, scaleXZ);
     }
     if (leftArmRef.current && rightArmRef.current) {
@@ -326,7 +489,7 @@ export const Character3D: React.FC<Character3DProps> = ({
   if (player.bankrupt) return null;
 
   return (
-    <group ref={rootRef} position={[targetX, TILE_TOP_Y, targetZ]}>
+    <group ref={rootRef}>
       {/* Warm Toy-Pawn Wooden & Gold Pedestal Disc */}
       <mesh position={[0, 0.022, 0]} receiveShadow castShadow>
         <cylinderGeometry args={[0.23, 0.26, 0.045, 24]} />
@@ -344,7 +507,7 @@ export const Character3D: React.FC<Character3DProps> = ({
       </mesh>
 
       {/* Expressive Cute Chibi Toy Character */}
-      <group ref={bodyRef} rotation={[0, targetYaw, 0]} position={[0, 0.045, 0]}>
+      <group ref={bodyRef} position={[0, 0.045, 0]}>
         {/* Cute Stubby Shoes & Legs */}
         <mesh ref={leftLegRef} position={[-0.062, 0.085, 0]} castShadow>
           <capsuleGeometry args={[0.044, 0.065, 6, 10]} />

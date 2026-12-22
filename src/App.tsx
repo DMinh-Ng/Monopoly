@@ -3,32 +3,38 @@ import {
   BuyoutModal,
   BuyPropertyModal,
   CardModal,
-  GameOverModal,
   PropertyManagerModal,
   QuickRulesModal,
-  TradeModal,
   UpgradePropertyModal,
 } from './components/ActionModals';
-import { CameraPulseEvent } from './components/board3d/Board3DScene';
+import { AuthModal } from './components/AuthModal';
+import { Background3DCanvas } from './components/board3d/Background3DCanvas';
+import {
+  CameraPulseEvent,
+  PlayerMoveTiming,
+} from './components/board3d/Board3DScene';
+import { clearBgTimeout, setBgTimeout } from './engine/backgroundTimer';
 import { GameBoardView } from './components/GameBoardView';
+import { GuestProfileData } from './components/LandingView';
 import { StartFlow } from './components/StartFlow';
+import { VictoryModal } from './components/VictoryModal';
 import {
   PLAYER_COLOR_OPTIONS,
   TOKEN_ICON_OPTIONS,
 } from './components/TokenIcon';
 import { BOARD_LENGTH, createDeck, MAPS } from './data/maps';
 import {
+  botChooseAssetToSell,
   botChooseHighlightTile,
-  botChoosePropertyToSell,
   botChooseTravelTarget,
   botDecideBuyout,
   botDecideInitialPurchase,
   botDecideJailAction,
   botDecideUpgrade,
-  botEvaluateTrade,
 } from './engine/botAI';
 import {
   calculateBuyoutCost,
+  calculateNetWorth,
   calculateRent,
   calculateRepairCost,
   canBuyoutTile,
@@ -41,6 +47,7 @@ import {
   getOwnedTiles,
   getUpgradeOptions,
   GO_BONUS,
+  isFirstTurnJailSkipped,
   isPurchasable,
   JAIL_FINE,
   JAIL_TILE,
@@ -48,10 +55,11 @@ import {
   liquidateToPayDebt,
   MAX_JAIL_TURNS,
   rollDicePair,
-  sellProperty,
+  sellPropertyLevels,
   STARTING_CASH,
 } from './engine/rules';
 import { sound } from './engine/sound';
+import { useSupabaseAccount } from './hooks/useSupabaseAccount';
 import {
   PeerConnectionStatus,
   PeerMultiplayerManager,
@@ -67,20 +75,12 @@ import {
   PropertyState,
   SpeechBubble,
   TokenIconId,
-  TradeOffer,
 } from './types/game';
 import { RoomSnapshot } from './types/multiplayer';
 
 const HUMAN_ID = 'player-human';
 const BOT_NAMES = ['Bot Minh', 'Bot Lan', 'Bot Khôi'];
 const STORAGE_KEY = 'co-ty-phu-360mobi-state-v3';
-const LEGACY_STORAGE_KEYS = [
-  'co-ty-phu-state',
-  'co-ty-phu-360mobi-state',
-  'co-ty-phu-360mobi-state-v2',
-  'monopoly-state',
-  'monopoly-game-state',
-];
 
 interface SavedSessionV2 {
   version: 'v3-sell-direct';
@@ -96,29 +96,6 @@ function isMatchingCurrentTiles(state: GameState): boolean {
     state.tiles[29]?.name === latest[29].name &&
     state.tiles[31]?.price === latest[31].price
   );
-}
-
-function loadSavedSession(): SavedSessionV2 | null {
-  try {
-    for (const legacy of LEGACY_STORAGE_KEYS) {
-      window.localStorage.removeItem(legacy);
-    }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SavedSessionV2>;
-    if (
-      parsed.version !== 'v3-sell-direct' ||
-      !parsed.setupConfig ||
-      !parsed.gameState ||
-      !isMatchingCurrentTiles(parsed.gameState)
-    ) {
-      window.localStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    return parsed as SavedSessionV2;
-  } catch {
-    return null;
-  }
 }
 
 function makeId(prefix: string): string {
@@ -171,12 +148,15 @@ function createInitialGameState(config: GameSetupConfig): GameState {
     });
   }
 
+  const firstPlayerIndex = Math.floor(Math.random() * players.length);
+  const firstPlayer = players[firstPlayerIndex];
+
   return {
     mapId: config.mapId,
     tiles,
     properties: createInitialProperties(tiles),
     players,
-    currentPlayerIndex: 0,
+    currentPlayerIndex: firstPlayerIndex,
     turnPhase: 'await_roll',
     dice: [5, 2],
     consecutiveDoubles: 0,
@@ -192,13 +172,14 @@ function createInitialGameState(config: GameSetupConfig): GameState {
     logs: [
       {
         id: makeId('log'),
-        text: `${MAPS[config.mapId].name} · Bắt đầu!`,
+        text: `${firstPlayer.name} đi trước!`,
         tone: 'highlight',
       },
     ],
     winnerId: null,
     winnerReason: null,
     turnNumber: 1,
+    matchId: makeId('match'),
   };
 }
 
@@ -242,41 +223,29 @@ function applyVictoryIfReached(state: GameState): GameState {
 function executeBankruptcy(
   state: GameState,
   bankruptId: string,
-  creditorId: string | null,
+  _creditorId: string | null,
   reason: string,
 ): GameState {
   const bankruptPlayer = state.players.find((p) => p.id === bankruptId);
   if (!bankruptPlayer || bankruptPlayer.bankrupt) return state;
 
-  const creditor = creditorId
-    ? state.players.find((p) => p.id === creditorId && !p.bankrupt)
-    : null;
-
   const nextProperties: Record<number, PropertyState> = { ...state.properties };
   let nextWorldCup = state.worldCupTileId;
 
+  // On bankruptcy, sell/return all properties & houses back to bank (never transfer to creditor)
   for (const key of Object.keys(nextProperties)) {
     const tileId = Number(key);
     const prop = nextProperties[tileId];
     if (prop.ownerId === bankruptId) {
-      if (creditor) {
-        nextProperties[tileId] = {
-          ownerId: creditor.id,
-          houses: prop.houses,
-          rentBoost: prop.rentBoost ?? 1,
-        };
-      } else {
-        nextProperties[tileId] = {
-          ownerId: null,
-          houses: 0,
-          rentBoost: 1,
-        };
-        if (nextWorldCup === tileId) nextWorldCup = null;
-      }
+      nextProperties[tileId] = {
+        ownerId: null,
+        houses: 0,
+        rentBoost: 1,
+      };
+      if (nextWorldCup === tileId) nextWorldCup = null;
     }
   }
 
-  const remainingPositiveCash = Math.max(0, bankruptPlayer.cash);
   const nextPlayers = state.players.map((p) => {
     if (p.id === bankruptId) {
       return {
@@ -286,13 +255,6 @@ function executeBankruptcy(
         inJail: false,
         pendingTravel: false,
         bankrupt: true,
-      };
-    }
-    if (creditor && p.id === creditor.id) {
-      return {
-        ...p,
-        cash: p.cash + remainingPositiveCash,
-        jailFreeCards: p.jailFreeCards + bankruptPlayer.jailFreeCards,
       };
     }
     return p;
@@ -329,17 +291,16 @@ function liquidateBotIfNeeded(
     state.properties,
     state.players,
     state.worldCupTileId,
-    botChoosePropertyToSell,
+    botChooseAssetToSell,
   );
 
   let nextLogs = state.logs;
   for (const sold of liq.soldTiles) {
     const tileName = state.tiles[sold.tileId]?.shortName ?? `Ô ${sold.tileId}`;
-    nextLogs = prependLog(
-      nextLogs,
-      `${bot.name} bán ${tileName} (+${formatMoney(sold.refund)})`,
-      'neutral',
-    );
+    const logText = sold.soldLand
+      ? `${bot.name} bán đứt ${tileName} (+${formatMoney(sold.refund)})`
+      : `${bot.name} bán ${sold.soldLevels} nhà tại ${tileName} (+${formatMoney(sold.refund)})`;
+    nextLogs = prependLog(nextLogs, logText, 'neutral');
   }
 
   const working: GameState = {
@@ -360,29 +321,26 @@ function liquidateBotIfNeeded(
 }
 
 export default function App() {
-  const initialSaved = useRef<SavedSessionV2 | null | undefined>(undefined);
-  if (initialSaved.current === undefined) {
-    initialSaved.current = loadSavedSession();
-  }
-
-  const [setupConfig, setSetupConfig] = useState<GameSetupConfig | null>(
-    () => initialSaved.current?.setupConfig ?? null,
-  );
-  const [gameState, setGameState] = useState<GameState | null>(
-    () => initialSaved.current?.gameState ?? null,
-  );
+  // Always open on startup flow (AuthGate / LandingView) instead of auto-resuming an old offline match
+  const [setupConfig, setSetupConfig] = useState<GameSetupConfig | null>(null);
+  const [gameState, setGameState] = useState<GameState | null>(null);
+  const [isGuest, setIsGuest] = useState(false);
+  const [guestProfile, setGuestProfile] = useState<GuestProfileData>({
+    name: 'Khách',
+    color: PLAYER_COLOR_OPTIONS[0].hex,
+    icon: 'crown',
+  });
 
   const [botSpeed, setBotSpeed] = useState<1 | 2>(1);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [statusMessage, setStatusMessage] = useState('Lượt của bạn');
   const [popups, setPopups] = useState<CashPopup[]>([]);
   const [bubbles, setBubbles] = useState<SpeechBubble[]>([]);
   const [cameraPulse, setCameraPulse] = useState<CameraPulseEvent | null>(null);
 
   const [inspectedTileId, setInspectedTileId] = useState<number | null>(null);
   const [showManageModal, setShowManageModal] = useState(false);
-  const [showTradeModal, setShowTradeModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
+  const [homeResetKey, setHomeResetKey] = useState(0);
 
   // Zero-Server PeerJS Host-Authoritative Online Multiplayer state
   const [onlineStatus, setOnlineStatus] =
@@ -390,8 +348,13 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState<RoomSnapshot | null>(null);
   const [onlinePlayerId, setOnlinePlayerId] = useState<string | null>(null);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlineModalReady, setOnlineModalReady] = useState(true);
   const peerMgrRef = useRef<PeerMultiplayerManager | null>(null);
   const prevOnlineStateRef = useRef<GameState | null>(null);
+  const onlineArrivalTimerRef = useRef<number | null>(null);
+  const onlineArrivalDeadlineRef = useRef<number | null>(null);
+  const onlineArrivalFlushRef = useRef<(() => void) | null>(null);
+  const playerMoveTimingRef = useRef<Record<string, PlayerMoveTiming>>({});
 
   const stateRef = useRef<GameState | null>(null);
   stateRef.current = gameState;
@@ -401,27 +364,36 @@ export default function App() {
 
   const sessionRef = useRef(0);
 
-  const triggerCameraPulse = useCallback((kind: 'dice' | 'landmark') => {
-    setCameraPulse({ id: Date.now() + Math.random(), kind });
-  }, []);
+  const triggerCameraPulse = useCallback(
+    (kind: 'dice' | 'landmark', startedAtMs?: number) => {
+      setCameraPulse({
+        id: Date.now() + Math.random(),
+        kind,
+        startedAtMs: startedAtMs ?? performance.now(),
+      });
+    },
+    [],
+  );
 
   const pushCashPopup = useCallback((playerId: string, amount: number) => {
     if (amount === 0) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const id = makeId('pop');
     setPopups((prev) => [...prev, { id, playerId, amount }]);
-    window.setTimeout(() => {
+    setBgTimeout(() => {
       setPopups((prev) => prev.filter((p) => p.id !== id));
     }, 1550);
   }, []);
 
   const pushSpeechBubble = useCallback((playerId: string, text?: string) => {
     if (!text) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const id = makeId('bub');
     setBubbles((prev) => [
       ...prev.filter((b) => b.playerId !== playerId),
       { id, playerId, text },
     ]);
-    window.setTimeout(() => {
+    setBgTimeout(() => {
       setBubbles((prev) => prev.filter((b) => b.id !== id));
     }, 2400);
   }, []);
@@ -430,9 +402,24 @@ export default function App() {
     (ms: number) =>
       new Promise<boolean>((resolve) => {
         const mySession = sessionRef.current;
-        window.setTimeout(() => {
+        setBgTimeout(() => {
           resolve(sessionRef.current === mySession);
         }, Math.max(40, Math.round(ms / botSpeedRef.current)));
+      }),
+    [],
+  );
+
+  const sleepExact = useCallback(
+    (ms: number) =>
+      new Promise<boolean>((resolve) => {
+        const mySession = sessionRef.current;
+        if (ms <= 0) {
+          resolve(sessionRef.current === mySession);
+          return;
+        }
+        setBgTimeout(() => {
+          resolve(sessionRef.current === mySession);
+        }, Math.round(ms));
       }),
     [],
   );
@@ -447,33 +434,128 @@ export default function App() {
     if (peerMgrRef.current) return peerMgrRef.current;
     const mgr = new PeerMultiplayerManager({
       onStatusChange: (st) => setOnlineStatus(st),
-      onRoomChange: (room, playerId) => {
+      onRoomChange: (room, playerId, eventAgeMs = 0) => {
         if (!room) {
           prevOnlineStateRef.current = null;
+          playerMoveTimingRef.current = {};
+          if (onlineArrivalTimerRef.current !== null) {
+            clearBgTimeout(onlineArrivalTimerRef.current);
+            onlineArrivalTimerRef.current = null;
+          }
+          onlineArrivalDeadlineRef.current = null;
+          onlineArrivalFlushRef.current = null;
+          setOnlineModalReady(true);
           setActiveRoom(null);
           setOnlinePlayerId(null);
           setShowManageModal(false);
-          setShowTradeModal(false);
           return;
         }
         const prevOnline = prevOnlineStateRef.current;
         const nextOnline = room.gameState;
-        if (prevOnline && nextOnline) {
+        const safeAgeMs = Math.max(0, eventAgeMs);
+        const eventStartPerfMs = performance.now() - safeAgeMs;
+
+        if (!prevOnline || !nextOnline || prevOnline.matchId !== nextOnline.matchId) {
+          playerMoveTimingRef.current = {};
+        }
+
+        if (prevOnline && nextOnline && prevOnline.matchId === nextOnline.matchId) {
+          const rolledThisUpdate =
+            prevOnline.turnPhase === 'await_roll' &&
+            (prevOnline.dice[0] !== nextOnline.dice[0] ||
+              prevOnline.dice[1] !== nextOnline.dice[1] ||
+              prevOnline.logs[0]?.id !== nextOnline.logs[0]?.id);
+
+          let maxArrivalMs = 0;
+          const pendingCashChanges: { playerId: string; delta: number }[] = [];
+
           for (const p of nextOnline.players) {
             const oldP = prevOnline.players.find((o) => o.id === p.id);
             if (oldP && p.cash !== oldP.cash) {
-              const delta = p.cash - oldP.cash;
-              pushCashPopup(p.id, delta);
-              if (delta > 0) sound.playCashIn();
-              else sound.playCashOut();
+              pendingCashChanges.push({
+                playerId: p.id,
+                delta: p.cash - oldP.cash,
+              });
+            }
+            if (oldP && p.position !== oldP.position) {
+              const isFlight = oldP.pendingTravel && !p.pendingTravel;
+              if (isFlight) {
+                playerMoveTimingRef.current[p.id] = {
+                  eventTimeMs: eventStartPerfMs,
+                  gateTimeMs: 0,
+                };
+                maxArrivalMs = Math.max(
+                  maxArrivalMs,
+                  Math.round(340 / botSpeedRef.current) + 150,
+                );
+              } else {
+                const fwd = (p.position - oldP.position + BOARD_LENGTH) % BOARD_LENGTH;
+                const bwd = (oldP.position - p.position + BOARD_LENGTH) % BOARD_LENGTH;
+                const steps = bwd > 0 && bwd <= 4 && fwd > 12 ? bwd : fwd;
+                const diceWaitMs = rolledThisUpdate
+                  ? Math.round(780 / botSpeedRef.current)
+                  : 0;
+                playerMoveTimingRef.current[p.id] = {
+                  eventTimeMs: eventStartPerfMs,
+                  gateTimeMs: diceWaitMs > 0 ? eventStartPerfMs + diceWaitMs : 0,
+                };
+                maxArrivalMs = Math.max(
+                  maxArrivalMs,
+                  diceWaitMs + steps * Math.round(105 / botSpeedRef.current) + 170,
+                );
+              }
             }
           }
-          if (
-            prevOnline.dice[0] !== nextOnline.dice[0] ||
-            prevOnline.dice[1] !== nextOnline.dice[1]
-          ) {
-            sound.playDiceRoll();
-            triggerCameraPulse('dice');
+
+          const flushCashChanges = () => {
+            for (const c of pendingCashChanges) {
+              pushCashPopup(c.playerId, c.delta);
+              if (c.delta > 0) sound.playCashIn();
+              else sound.playCashOut();
+            }
+          };
+
+          const remainingArrivalMs = Math.max(0, maxArrivalMs - safeAgeMs);
+
+          if (remainingArrivalMs > 0) {
+            if (onlineArrivalTimerRef.current !== null) {
+              clearBgTimeout(onlineArrivalTimerRef.current);
+            }
+            setOnlineModalReady(false);
+            const finishArrival = () => {
+              if (onlineArrivalTimerRef.current !== null) {
+                clearBgTimeout(onlineArrivalTimerRef.current);
+                onlineArrivalTimerRef.current = null;
+              }
+              onlineArrivalDeadlineRef.current = null;
+              onlineArrivalFlushRef.current = null;
+              flushCashChanges();
+              setOnlineModalReady(true);
+            };
+            onlineArrivalDeadlineRef.current = performance.now() + remainingArrivalMs;
+            onlineArrivalFlushRef.current = finishArrival;
+            onlineArrivalTimerRef.current = setBgTimeout(
+              finishArrival,
+              remainingArrivalMs,
+            );
+          } else {
+            if (onlineArrivalTimerRef.current !== null) {
+              clearBgTimeout(onlineArrivalTimerRef.current);
+              onlineArrivalTimerRef.current = null;
+            }
+            onlineArrivalDeadlineRef.current = null;
+            onlineArrivalFlushRef.current = null;
+            if (safeAgeMs < 1500) {
+              flushCashChanges();
+            }
+            setOnlineModalReady(true);
+          }
+
+          if (rolledThisUpdate) {
+            if (safeAgeMs < 400) {
+              sound.playDiceRoll();
+            }
+            triggerCameraPulse('dice', eventStartPerfMs);
           }
           if (
             prevOnline.turnPhase !== 'game_over' &&
@@ -505,7 +587,24 @@ export default function App() {
   useEffect(() => {
     const mgr = ensurePeerManager();
     mgr.restoreStoredSession();
+    const onVisibilityChange = () => {
+      if (
+        !document.hidden &&
+        onlineArrivalDeadlineRef.current !== null &&
+        performance.now() >= onlineArrivalDeadlineRef.current
+      ) {
+        onlineArrivalFlushRef.current?.();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (onlineArrivalTimerRef.current !== null) {
+        clearBgTimeout(onlineArrivalTimerRef.current);
+        onlineArrivalTimerRef.current = null;
+      }
+      onlineArrivalDeadlineRef.current = null;
+      onlineArrivalFlushRef.current = null;
       peerMgrRef.current?.cleanup(false);
       peerMgrRef.current = null;
     };
@@ -520,25 +619,37 @@ export default function App() {
 
   const handleStartGame = (config: GameSetupConfig) => {
     sessionRef.current += 1;
+    playerMoveTimingRef.current = {};
+    const freshState = createInitialGameState(config);
     setSetupConfig(config);
-    setGameState(createInitialGameState(config));
+    setGameState(freshState);
     setShowManageModal(false);
-    setShowTradeModal(false);
     setShowRulesModal(false);
     setInspectedTileId(null);
+    setPopups([]);
     setBubbles([]);
-    setStatusMessage('Lượt của bạn');
+    setCameraPulse(null);
   };
 
   const handleExitToHome = () => {
     sessionRef.current += 1;
+    playerMoveTimingRef.current = {};
+    peerMgrRef.current?.leaveRoom();
     setGameState(null);
+    setSetupConfig(null);
+    setActiveRoom(null);
+    setOnlinePlayerId(null);
+    setOnlineError(null);
     setShowManageModal(false);
-    setShowTradeModal(false);
+    setShowRulesModal(false);
     setInspectedTileId(null);
+    setPopups([]);
     setBubbles([]);
+    setCameraPulse(null);
+    setHomeResetKey((k) => k + 1);
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.sessionStorage.removeItem('co-ty-phu-peer-session-v1');
     } catch {
       // ignore storage errors
     }
@@ -672,8 +783,23 @@ export default function App() {
       const tile = current.tiles[tileId];
       if (!player || !tile || player.bankrupt) return;
 
-      // 1. Tile 8 Hoang Đảo (Jail) — landing normally traps player (360mobi Desert Island rule!)
+      // 1. Tile 8 Hoang Đảo (Jail) — skipped on turn 1 (not trapped), traps normally from turn 2+
       if (tile.type === 'jail') {
+        if (isFirstTurnJailSkipped(current.turnNumber)) {
+          if (player.isBot) pushSpeechBubble(playerId, 'Lượt 1 miễn nhốt!');
+          setGameState((prev) => {
+            if (!prev) return prev;
+            return finalizeAfterLandingAction({
+              ...prev,
+              logs: prependLog(
+                prev.logs,
+                `${player.name} ghé Hoang Đảo (lượt 1 miễn nhốt)!`,
+                'positive',
+              ),
+            });
+          });
+          return;
+        }
         sound.playJail();
         if (player.isBot) pushSpeechBubble(playerId, 'Kẹt Hoang Đảo!');
         setGameState((prev) => {
@@ -1185,11 +1311,14 @@ export default function App() {
       const startPlayer = startState.players.find((p) => p.id === playerId);
       if (!startPlayer) return;
 
+      delete playerMoveTimingRef.current[playerId];
       setGameState((prev) => (prev ? { ...prev, turnPhase: 'moving' } : prev));
 
       let pos = startPlayer.position;
       const dir = steps >= 0 ? 1 : -1;
       const total = Math.abs(steps);
+      const stepMs = Math.max(40, Math.round(105 / botSpeedRef.current));
+      const walkStartMs = performance.now();
 
       for (let i = 0; i < total; i++) {
         pos = (pos + dir + BOARD_LENGTH) % BOARD_LENGTH;
@@ -1227,16 +1356,20 @@ export default function App() {
           };
         });
 
-        const alive = await sleep(170);
-        if (!alive) return;
+        const nextStepDueMs = walkStartMs + (i + 1) * stepMs;
+        const remainingMs = nextStepDueMs - performance.now();
+        if (remainingMs > 8) {
+          const alive = await sleepExact(remainingMs);
+          if (!alive) return;
+        }
       }
 
-      const alive = await sleep(140);
+      const alive = await sleep(260);
       if (!alive) return;
 
       resolveLanding(playerId, pos);
     },
-    [pushCashPopup, resolveLanding, sleep],
+    [pushCashPopup, resolveLanding, sleep, sleepExact],
   );
 
   const flyPlayerToTile = useCallback(
@@ -1255,7 +1388,6 @@ export default function App() {
         pushCashPopup(playerId, GO_BONUS);
       }
 
-      setStatusMessage(`${player.name} bay tới ${targetName}`);
       setGameState((prev) => {
         if (!prev) return prev;
         return {
@@ -1284,7 +1416,7 @@ export default function App() {
         };
       });
 
-      const ok = await sleep(500);
+      const ok = await sleep(480);
       if (!ok) return;
       resolveLanding(playerId, targetTileId);
     },
@@ -1396,10 +1528,9 @@ export default function App() {
 
     sound.playDiceRoll();
     triggerCameraPulse('dice');
-    setStatusMessage(`${player.name} đang đổ...`);
     setGameState((prev) => (prev ? { ...prev, turnPhase: 'rolling' } : prev));
 
-    const alive = await sleep(540);
+    const alive = await sleep(440);
     if (!alive) return;
 
     const [d1, d2] = rollDicePair();
@@ -1435,7 +1566,7 @@ export default function App() {
               }
             : prev,
         );
-        const ok = await sleep(240);
+        const ok = await sleep(520);
         if (!ok) return;
         await animateMoveAndLand(freshPlayer.id, sum, true);
         return;
@@ -1496,7 +1627,7 @@ export default function App() {
           }
           return updated;
         });
-        const ok = await sleep(240);
+        const ok = await sleep(520);
         if (!ok || aborted) return;
         await animateMoveAndLand(freshPlayer.id, sum, true);
         return;
@@ -1547,7 +1678,6 @@ export default function App() {
     }
 
     const nextDoublesCount = isDoubles ? latest.consecutiveDoubles + 1 : 0;
-    setStatusMessage(`${freshPlayer.name}: ${d1} + ${d2} = ${sum}`);
     setGameState((prev) =>
       prev
         ? {
@@ -1564,7 +1694,7 @@ export default function App() {
         : prev,
     );
 
-    const ok = await sleep(200);
+    const ok = await sleep(520);
     if (!ok) return;
     await animateMoveAndLand(freshPlayer.id, sum, true);
   }, [
@@ -2032,15 +2162,20 @@ export default function App() {
     triggerCameraPulse,
   ]);
 
-  /* HUMAN PROPERTY MANAGEMENT (SELL OUTRIGHT TO BANK) / TRADE */
-  const handleSellProperty = (tileId: number) => {
+  /* HUMAN PROPERTY MANAGEMENT (FLEXIBLE SELL LEVELS OR FULL LAND) / TRADE */
+  const handleSellAsset = (
+    tileIndex: number,
+    levelsToSell: number,
+    sellLand: boolean,
+  ) => {
     setGameState((prev) => {
       if (!prev) return prev;
       const human = prev.players.find((p) => p.id === HUMAN_ID);
       if (!human) return prev;
-      const res = sellProperty(
-        tileId,
+      const res = sellPropertyLevels(
+        tileIndex,
         HUMAN_ID,
+        { levelsToSell, sellLand },
         prev.tiles,
         prev.properties,
         prev.players,
@@ -2048,19 +2183,18 @@ export default function App() {
       );
       if (!res.sold) return prev;
 
-      const tile = prev.tiles[tileId];
+      const tile = prev.tiles[tileIndex];
       sound.playCashIn();
       pushCashPopup(HUMAN_ID, res.refund);
+      const logMsg = res.soldLand
+        ? `${human.name} bán đứt ${tile.shortName} (+${formatMoney(res.refund)})`
+        : `${human.name} bán ${res.soldLevels} nhà tại ${tile.shortName} (+${formatMoney(res.refund)})`;
       return {
         ...prev,
         properties: res.properties,
         players: res.players,
         worldCupTileId: res.worldCupTileId,
-        logs: prependLog(
-          prev.logs,
-          `${human.name} bán ${tile.shortName} (+${formatMoney(res.refund)})`,
-          'positive',
-        ),
+        logs: prependLog(prev.logs, logMsg, 'positive'),
       };
     });
   };
@@ -2095,98 +2229,94 @@ export default function App() {
     setShowManageModal(false);
   };
 
-  const handleSubmitTrade = (
-    offer: TradeOffer,
-  ): { accepted: boolean; reason: string } => {
-    const current = stateRef.current;
-    if (!current) return { accepted: false, reason: 'Lỗi.' };
-    const bot = current.players.find((p) => p.id === offer.toPlayerId);
-    if (!bot) return { accepted: false, reason: 'Lỗi.' };
-
-    const result = botEvaluateTrade(
-      bot,
-      offer,
-      current.tiles,
-      current.properties,
-    );
-
-    if (result.accepted) {
-      sound.playBuy();
-      pushSpeechBubble(bot.id, 'Chốt kèo!');
-      const cashDeltaHuman = offer.requestCash - offer.offerCash;
-      if (cashDeltaHuman !== 0) {
-        pushCashPopup(offer.fromPlayerId, cashDeltaHuman);
-        pushCashPopup(offer.toPlayerId, -cashDeltaHuman);
-      }
-
-      setGameState((prev) => {
-        if (!prev) return prev;
-        const nextProps = { ...prev.properties };
-        offer.offerTileIds.forEach((id) => {
-          if (nextProps[id]) {
-            nextProps[id] = { ...nextProps[id], ownerId: offer.toPlayerId };
-          }
-        });
-        offer.requestTileIds.forEach((id) => {
-          if (nextProps[id]) {
-            nextProps[id] = { ...nextProps[id], ownerId: offer.fromPlayerId };
-          }
-        });
-
-        const nextPlayers = prev.players.map((p) => {
-          if (p.id === offer.fromPlayerId) {
-            return {
-              ...p,
-              cash: p.cash - offer.offerCash + offer.requestCash,
-              jailFreeCards:
-                p.jailFreeCards - offer.offerJailCards + offer.requestJailCards,
-            };
-          }
-          if (p.id === offer.toPlayerId) {
-            return {
-              ...p,
-              cash: p.cash + offer.offerCash - offer.requestCash,
-              jailFreeCards:
-                p.jailFreeCards + offer.offerJailCards - offer.requestJailCards,
-            };
-          }
-          return p;
-        });
-
-        return applyVictoryIfReached({
-          ...prev,
-          properties: nextProps,
-          players: nextPlayers,
-          logs: prependLog(prev.logs, `Giao dịch với ${bot.name}`, 'positive'),
-        });
-      });
-    }
-
-    return result;
-  };
-
-  const handleEndTurn = () => {
+  const handleEndTurn = useCallback(() => {
     setGameState((prev) => {
       if (!prev || prev.turnPhase !== 'turn_end') return prev;
       return advanceToNextPlayer(prev);
     });
-  };
+  }, [advanceToNextPlayer]);
+
+  /* FREEZE EVERYTHING IMMEDIATELY WHEN A WINNER IS DECIDED */
+  const hasWinner = Boolean(
+    activeRoom?.gameState?.winnerId ||
+      activeRoom?.gameState?.turnPhase === 'game_over' ||
+      gameState?.winnerId ||
+      gameState?.turnPhase === 'game_over',
+  );
+  useEffect(() => {
+    if (!hasWinner) return;
+    sessionRef.current += 1;
+    setShowManageModal(false);
+    setShowRulesModal(false);
+    setInspectedTileId(null);
+  }, [hasWinner]);
+
+  /* AUTO END TURN AFTER HUMAN FINISHES MOVING & MODALS (~0.6s) */
+  useEffect(() => {
+    const isOnline = Boolean(activeRoom?.gameState && onlinePlayerId);
+    const activeState = isOnline ? activeRoom!.gameState : gameState;
+    const myId = isOnline ? onlinePlayerId! : HUMAN_ID;
+    if (
+      !activeState ||
+      activeState.winnerId !== null ||
+      activeState.turnPhase !== 'turn_end'
+    ) {
+      return;
+    }
+    if (isOnline && !onlineModalReady) return;
+    if (showManageModal) return;
+
+    const activePlayer = activeState.players[activeState.currentPlayerIndex];
+    if (!activePlayer || activePlayer.id !== myId) return;
+
+    const timer = setBgTimeout(() => {
+      if (isOnline) {
+        peerMgrRef.current?.sendIntent({ type: 'end_turn' });
+      } else {
+        handleEndTurn();
+      }
+    }, 600);
+
+    return () => clearBgTimeout(timer);
+  }, [
+    activeRoom?.gameState,
+    onlinePlayerId,
+    gameState?.turnPhase,
+    gameState?.winnerId,
+    gameState?.currentPlayerIndex,
+    gameState?.turnNumber,
+    showManageModal,
+    onlineModalReady,
+    handleEndTurn,
+  ]);
 
   /* BOT AUTOMATION EFFECTS */
   useEffect(() => {
-    if (!gameState || gameState.turnPhase !== 'await_roll') return;
-    const currentPlayer = gameState.players[gameState.currentPlayerIndex];
-    if (!currentPlayer || currentPlayer.bankrupt) return;
-
-    if (!currentPlayer.isBot) {
-      setStatusMessage(currentPlayer.inJail ? 'Hoang Đảo' : 'Lượt của bạn');
+    if (
+      !gameState ||
+      gameState.winnerId !== null ||
+      gameState.turnPhase !== 'await_roll'
+    ) {
       return;
     }
+    const currentPlayer = gameState.players[gameState.currentPlayerIndex];
+    if (!currentPlayer || currentPlayer.bankrupt || !currentPlayer.isBot) return;
 
-    setStatusMessage(`Lượt ${currentPlayer.name}`);
-    const timer = window.setTimeout(() => {
+    const isMatchOpeningTurn =
+      gameState.turnNumber === 1 && gameState.logs.length <= 1;
+    const delayMs = isMatchOpeningTurn
+      ? 800
+      : Math.round(600 / botSpeed);
+
+    const timer = setBgTimeout(() => {
       const latest = stateRef.current;
-      if (!latest || latest.turnPhase !== 'await_roll') return;
+      if (
+        !latest ||
+        latest.winnerId !== null ||
+        latest.turnPhase !== 'await_roll'
+      ) {
+        return;
+      }
       const bot = latest.players[latest.currentPlayerIndex];
       if (!bot || !bot.isBot) return;
 
@@ -2207,13 +2337,15 @@ export default function App() {
       }
 
       handleRollDice();
-    }, Math.round(600 / botSpeed));
+    }, delayMs);
 
-    return () => window.clearTimeout(timer);
+    return () => clearBgTimeout(timer);
   }, [
     gameState?.turnPhase,
+    gameState?.winnerId,
     gameState?.currentPlayerIndex,
     gameState?.turnNumber,
+    gameState?.matchId,
     gameState?.players[gameState?.currentPlayerIndex ?? 0]?.inJail,
     botSpeed,
     handlePayJailFine,
@@ -2222,7 +2354,12 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!gameState || gameState.turnPhase !== 'card_modal' || !gameState.activeCard) {
+    if (
+      !gameState ||
+      gameState.winnerId !== null ||
+      gameState.turnPhase !== 'card_modal' ||
+      !gameState.activeCard
+    ) {
       return;
     }
     const drawer = gameState.players.find(
@@ -2230,22 +2367,37 @@ export default function App() {
     );
     if (!drawer || !drawer.isBot) return;
 
-    const timer = window.setTimeout(() => {
+    const timer = setBgTimeout(() => {
+      const latest = stateRef.current;
+      if (!latest || latest.winnerId !== null || latest.turnPhase !== 'card_modal') {
+        return;
+      }
       handleConfirmCard();
     }, Math.round(1050 / botSpeed));
 
-    return () => window.clearTimeout(timer);
-  }, [gameState?.turnPhase, gameState?.activeCard, botSpeed, handleConfirmCard]);
+    return () => clearBgTimeout(timer);
+  }, [gameState?.turnPhase, gameState?.winnerId, gameState?.activeCard, botSpeed, handleConfirmCard]);
 
   useEffect(() => {
-    if (!gameState || gameState.turnPhase !== 'await_travel') return;
+    if (
+      !gameState ||
+      gameState.winnerId !== null ||
+      gameState.turnPhase !== 'await_travel'
+    ) {
+      return;
+    }
     const active = gameState.players[gameState.currentPlayerIndex];
     if (!active || !active.isBot) return;
 
-    setStatusMessage(`${active.name} chọn điểm bay...`);
-    const timer = window.setTimeout(() => {
+    const timer = setBgTimeout(() => {
       const latest = stateRef.current;
-      if (!latest || latest.turnPhase !== 'await_travel') return;
+      if (
+        !latest ||
+        latest.winnerId !== null ||
+        latest.turnPhase !== 'await_travel'
+      ) {
+        return;
+      }
       const bot = latest.players[latest.currentPlayerIndex];
       if (!bot || !bot.isBot) return;
 
@@ -2254,9 +2406,10 @@ export default function App() {
       flyPlayerToTile(bot.id, pick.targetTileId);
     }, Math.round(680 / botSpeed));
 
-    return () => window.clearTimeout(timer);
+    return () => clearBgTimeout(timer);
   }, [
     gameState?.turnPhase,
+    gameState?.winnerId,
     gameState?.currentPlayerIndex,
     botSpeed,
     flyPlayerToTile,
@@ -2264,8 +2417,10 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    const activeState = activeRoom?.gameState ?? gameState;
-    const myId = activeRoom?.gameState && onlinePlayerId ? onlinePlayerId : HUMAN_ID;
+    const isOnline = Boolean(activeRoom?.gameState && onlinePlayerId);
+    if (isOnline && !onlineModalReady) return;
+    const activeState = isOnline ? activeRoom!.gameState : gameState;
+    const myId = isOnline ? onlinePlayerId! : HUMAN_ID;
     if (
       activeState?.turnPhase === 'debt_resolution' &&
       activeState.debt?.playerId === myId
@@ -2278,15 +2433,104 @@ export default function App() {
     activeRoom?.gameState?.turnPhase,
     activeRoom?.gameState?.debt,
     onlinePlayerId,
+    onlineModalReady,
   ]);
+
+  const account = useSupabaseAccount();
+  const recordedMatchKeyRef = useRef<string | null>(null);
 
   const isOnlineMatch = Boolean(activeRoom?.gameState && onlinePlayerId);
   const effectiveGameState = isOnlineMatch ? activeRoom!.gameState! : gameState;
   const effectiveMyId = isOnlineMatch ? onlinePlayerId! : HUMAN_ID;
 
+  // Record finished match once to Supabase when signed in & winner is decided
+  useEffect(() => {
+    if (
+      !effectiveGameState ||
+      effectiveGameState.turnPhase !== 'game_over' ||
+      effectiveGameState.winnerId === null
+    ) {
+      recordedMatchKeyRef.current = null;
+      return;
+    }
+    if (!account.user) return;
+
+    const matchKey = `${isOnlineMatch ? activeRoom?.roomCode : 'bot'}-${effectiveGameState.mapId}-${effectiveGameState.turnNumber}-${effectiveGameState.winnerId ?? 'none'}`;
+    if (recordedMatchKeyRef.current === matchKey) return;
+    recordedMatchKeyRef.current = matchKey;
+
+    const me =
+      effectiveGameState.players.find((p) => p.id === effectiveMyId) ??
+      effectiveGameState.players[0];
+    const finalNetWorth = me
+      ? calculateNetWorth(me, effectiveGameState.tiles, effectiveGameState.properties)
+      : 0;
+
+    void account.recordMatch({
+      mode: isOnlineMatch ? 'online' : 'bot',
+      mapId: effectiveGameState.mapId,
+      won: effectiveGameState.winnerId === effectiveMyId,
+      winReason: effectiveGameState.winnerReason,
+      turns: effectiveGameState.turnNumber,
+      finalNetWorth,
+      playerCount: effectiveGameState.players.length,
+    });
+  }, [
+    account,
+    activeRoom?.roomCode,
+    effectiveGameState,
+    effectiveMyId,
+    isOnlineMatch,
+  ]);
+
+  // Reset guest flag whenever a real user session signs in
+  useEffect(() => {
+    if (account.user) setIsGuest(false);
+  }, [account.user]);
+
   if (!effectiveGameState) {
+    // 1. Checking Supabase session -> minimal loading screen over 3D board (no AuthModal flash)
+    if (account.loading) {
+      return (
+        <div className="relative h-[100dvh] w-screen overflow-hidden flex items-center justify-center">
+          <Background3DCanvas mapId="vn" mode="landing" />
+          <div className="relative z-10 game-wood-pill px-5 py-3 rounded-full flex items-center gap-3 text-[#FFF8EB] font-display font-black text-sm">
+            <span
+              className="w-4 h-4 rounded-full border-2 border-amber-300 border-t-transparent animate-spin"
+              aria-hidden="true"
+            />
+            <span>Đang tải...</span>
+          </div>
+        </div>
+      );
+    }
+
+    // 2. Signed out (and not yet Guest) -> mandatory locked AuthModal over sharp 3D board
+    if (account.configured && !account.user && !isGuest) {
+      return (
+        <div className="relative h-[100dvh] w-screen overflow-hidden flex items-center justify-center">
+          <Background3DCanvas mapId="vn" mode="landing" />
+          <AuthModal
+            account={account}
+            locked
+            onClose={() => {}}
+            onContinueAsGuest={() => setIsGuest(true)}
+          />
+        </div>
+      );
+    }
+
+    // 3. Authenticated or Guest -> straight into LandingView
     return (
       <StartFlow
+        key={homeResetKey}
+        account={account}
+        guestProfile={isGuest && !account.user ? guestProfile : null}
+        onUpdateGuestProfile={setGuestProfile}
+        onSignedOut={() => {
+          setIsGuest(false);
+          setHomeResetKey((k) => k + 1);
+        }}
         onStartGame={handleStartGame}
         onlineConnectionStatus={onlineStatus}
         activeRoom={activeRoom}
@@ -2337,7 +2581,6 @@ export default function App() {
   const human =
     effectiveGameState.players.find((p) => p.id === effectiveMyId) ??
     effectiveGameState.players[0];
-  const bots = effectiveGameState.players.filter((p) => p.isBot);
   const currentPlayer =
     effectiveGameState.players[effectiveGameState.currentPlayerIndex];
   const isMyActiveTurn = currentPlayer?.id === effectiveMyId;
@@ -2348,12 +2591,6 @@ export default function App() {
       (isMyActiveTurn &&
         (effectiveGameState.turnPhase === 'await_roll' ||
           effectiveGameState.turnPhase === 'turn_end')));
-
-  const effectiveStatusMessage = isOnlineMatch
-    ? isMyActiveTurn
-      ? 'Lượt của bạn'
-      : `Lượt ${currentPlayer?.name ?? '...'}`
-    : statusMessage;
 
   const onlineInfo = isOnlineMatch
     ? {
@@ -2366,15 +2603,6 @@ export default function App() {
     : null;
 
   const handleExitMatch = () => {
-    if (isOnlineMatch) {
-      peerMgrRef.current?.leaveRoom();
-      setActiveRoom(null);
-      setOnlinePlayerId(null);
-      setShowManageModal(false);
-      setShowTradeModal(false);
-      setInspectedTileId(null);
-      return;
-    }
     handleExitToHome();
   };
 
@@ -2385,13 +2613,12 @@ export default function App() {
         humanId={effectiveMyId}
         botSpeed={botSpeed}
         soundEnabled={soundEnabled}
-        statusMessage={effectiveStatusMessage}
         popups={popups}
         bubbles={bubbles}
         cameraPulse={cameraPulse}
+        playerMoveTimingRef={playerMoveTimingRef}
         inspectedTileId={inspectedTileId}
         canHumanManage={canHumanManage}
-        canTrade={bots.some((b) => !b.bankrupt)}
         onlineInfo={onlineInfo}
         onToggleSpeed={() => setBotSpeed((s) => (s === 1 ? 2 : 1))}
         onToggleSound={handleToggleSound}
@@ -2412,14 +2639,17 @@ export default function App() {
             ? peerMgrRef.current?.sendIntent({ type: 'use_jail_card' })
             : handleUseJailCard()
         }
-        onEndTurn={() =>
-          isOnlineMatch
-            ? peerMgrRef.current?.sendIntent({ type: 'end_turn' })
-            : handleEndTurn()
-        }
         onOpenDebtModal={() => setShowManageModal(true)}
-        onOpenManage={() => setShowManageModal(true)}
-        onOpenTrade={() => setShowTradeModal(true)}
+        onSellAsset={(tileIndex, levelsToSell, sellLand) =>
+          isOnlineMatch
+            ? peerMgrRef.current?.sendIntent({
+                type: 'SELL_ASSET',
+                tileIndex,
+                levelsToSell,
+                sellLand,
+              })
+            : handleSellAsset(tileIndex, levelsToSell, sellLand)
+        }
         onSelectTile={(id) => setInspectedTileId(id)}
         onSelectTravelTile={(tileId) =>
           isOnlineMatch
@@ -2444,7 +2674,8 @@ export default function App() {
         </div>
       )}
 
-      {isMyActiveTurn &&
+      {(!isOnlineMatch || onlineModalReady) &&
+        isMyActiveTurn &&
         effectiveGameState.turnPhase === 'await_buy' &&
         effectiveGameState.pendingBuyTileId !== null && (
           <BuyPropertyModal
@@ -2466,7 +2697,8 @@ export default function App() {
           />
         )}
 
-      {isMyActiveTurn &&
+      {(!isOnlineMatch || onlineModalReady) &&
+        isMyActiveTurn &&
         effectiveGameState.turnPhase === 'await_upgrade' &&
         effectiveGameState.pendingUpgradeTileId !== null && (
           <UpgradePropertyModal
@@ -2495,7 +2727,8 @@ export default function App() {
           />
         )}
 
-      {isMyActiveTurn &&
+      {(!isOnlineMatch || onlineModalReady) &&
+        isMyActiveTurn &&
         effectiveGameState.turnPhase === 'await_buyout' &&
         effectiveGameState.pendingBuyoutTileId !== null && (
           <BuyoutModal
@@ -2530,7 +2763,8 @@ export default function App() {
           />
         )}
 
-      {effectiveGameState.turnPhase === 'card_modal' &&
+      {(!isOnlineMatch || onlineModalReady) &&
+        effectiveGameState.turnPhase === 'card_modal' &&
         effectiveGameState.activeCard && (
           <CardModal
             activeCard={effectiveGameState.activeCard}
@@ -2558,10 +2792,15 @@ export default function App() {
           tiles={effectiveGameState.tiles}
           properties={effectiveGameState.properties}
           debt={effectiveGameState.debt}
-          onSellProperty={(tileId) =>
+          onSellAsset={(tileIndex, levelsToSell, sellLand) =>
             isOnlineMatch
-              ? peerMgrRef.current?.sendIntent({ type: 'sell_property', tileId })
-              : handleSellProperty(tileId)
+              ? peerMgrRef.current?.sendIntent({
+                  type: 'SELL_ASSET',
+                  tileIndex,
+                  levelsToSell,
+                  sellLand,
+                })
+              : handleSellAsset(tileIndex, levelsToSell, sellLand)
           }
           onResolveDebt={() => {
             if (isOnlineMatch) {
@@ -2583,29 +2822,12 @@ export default function App() {
         />
       )}
 
-      {showTradeModal && (
-        <TradeModal
-          human={human}
-          bots={bots}
-          tiles={effectiveGameState.tiles}
-          properties={effectiveGameState.properties}
-          onSubmitTrade={(offer) => {
-            if (isOnlineMatch) {
-              peerMgrRef.current?.sendIntent({ type: 'propose_trade', offer });
-              return { accepted: true, reason: 'Đã gửi đề nghị...' };
-            }
-            return handleSubmitTrade(offer);
-          }}
-          onClose={() => setShowTradeModal(false)}
-        />
-      )}
-
       {showRulesModal && (
         <QuickRulesModal onClose={() => setShowRulesModal(false)} />
       )}
 
       {effectiveGameState.turnPhase === 'game_over' && (
-        <GameOverModal
+        <VictoryModal
           players={effectiveGameState.players}
           winnerId={effectiveGameState.winnerId}
           winnerReason={effectiveGameState.winnerReason}

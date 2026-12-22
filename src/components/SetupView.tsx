@@ -1,73 +1,90 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Bot, Flame, Play, Scale, Shield } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Pencil,
+  Sparkles,
+  User,
+} from 'lucide-react';
 import {
   BotPersonality,
   GameSetupConfig,
   MapId,
   TokenIconId,
 } from '../types/game';
-import { ChibiAvatarSVG } from './ChibiAvatarSVG';
-import {
-  PLAYER_COLOR_OPTIONS,
-  TOKEN_ICON_OPTIONS,
-  TokenIcon,
-} from './TokenIcon';
+import { CHARACTER_CARD_META, ChibiAvatarSVG } from './ChibiAvatarSVG';
+import { PLAYER_COLOR_OPTIONS } from './TokenIcon';
 
 interface SetupViewProps {
   mapId: MapId;
+  initialProfile?: { name: string; color: string; icon: TokenIconId } | null;
   onBack: () => void;
   onStartGame: (config: GameSetupConfig) => void;
 }
 
-const DIFFICULTIES: {
-  id: BotPersonality;
-  label: string;
-  accent: string;
-  icon: React.ReactNode;
-}[] = [
-  {
-    id: 'safe',
-    label: 'Dễ',
-    accent: 'text-emerald-700',
-    icon: <Shield className="w-4 h-4" aria-hidden="true" />,
-  },
-  {
-    id: 'balanced',
-    label: 'Vừa',
-    accent: 'text-amber-700',
-    icon: <Scale className="w-4 h-4" aria-hidden="true" />,
-  },
-  {
-    id: 'aggressive',
-    label: 'Khó',
-    accent: 'text-rose-700',
-    icon: <Flame className="w-4 h-4" aria-hidden="true" />,
-  },
+const ALL_CHIBI_PRESETS: TokenIconId[] = [
+  'crown',
+  'rocket',
+  'car',
+  'ship',
+  'gem',
+  'compass',
+  'flame',
+  'star',
+];
+const CHIBI_PAGE_SIZE = 4;
+
+const DIFFICULTIES: { id: BotPersonality; label: string }[] = [
+  { id: 'safe', label: 'Dễ' },
+  { id: 'balanced', label: 'Vừa' },
+  { id: 'aggressive', label: 'Khó' },
 ];
 
-const BOT_PREVIEW_NAMES = ['Bot Minh', 'Bot Lan', 'Bot Khôi'];
+const BOT_NAMES = ['Bot Minh', 'Bot Lan', 'Bot Khôi'];
 
 export const SetupView: React.FC<SetupViewProps> = ({
   mapId,
+  initialProfile,
   onBack,
   onStartGame,
 }) => {
   const [botCount, setBotCount] = useState<1 | 2 | 3>(3);
-  const [playerName, setPlayerName] = useState('Tỷ Phú');
-  const [playerColor, setPlayerColor] = useState(PLAYER_COLOR_OPTIONS[0].hex);
-  const [playerIcon, setPlayerIcon] = useState<TokenIconId>('crown');
+  const [playerName, setPlayerName] = useState(initialProfile?.name ?? 'Tỷ Phú');
+  const [playerColor, setPlayerColor] = useState(
+    initialProfile?.color ?? PLAYER_COLOR_OPTIONS[0].hex,
+  );
+  const [playerIcon, setPlayerIcon] = useState<TokenIconId>(
+    initialProfile?.icon ?? 'crown',
+  );
+  const [chibiPage, setChibiPage] = useState(0);
   const [botPersonality, setBotPersonality] =
     useState<BotPersonality>('balanced');
 
-  const botPreviews = useMemo(() => {
+  const totalChibiPages = Math.ceil(ALL_CHIBI_PRESETS.length / CHIBI_PAGE_SIZE);
+  const visibleChibis = ALL_CHIBI_PRESETS.slice(
+    chibiPage * CHIBI_PAGE_SIZE,
+    chibiPage * CHIBI_PAGE_SIZE + CHIBI_PAGE_SIZE,
+  );
+
+  // Always compute all 3 bot seat previews so the 4-seat lobby strip stays visually steady
+  const botSeats = useMemo(() => {
     const colors = PLAYER_COLOR_OPTIONS.map((c) => c.hex).filter(
       (hex) => hex !== playerColor,
     );
-    const icons = TOKEN_ICON_OPTIONS.map((i) => i.id).filter(
-      (id) => id !== playerIcon,
-    );
-    return Array.from({ length: botCount }, (_, idx) => ({
-      name: BOT_PREVIEW_NAMES[idx] ?? `Bot ${idx + 1}`,
+    const icons: TokenIconId[] = [
+      'rocket',
+      'car',
+      'ship',
+      'gem',
+      'compass',
+      'crown',
+    ].filter((id): id is TokenIconId => id !== playerIcon);
+
+    return [0, 1, 2].map((idx) => ({
+      seatNumber: idx + 2,
+      active: idx < botCount,
+      name: BOT_NAMES[idx] ?? `Bot ${idx + 1}`,
       color: colors[idx % colors.length],
       icon: icons[idx % icons.length],
     }));
@@ -88,54 +105,113 @@ export const SetupView: React.FC<SetupViewProps> = ({
   return (
     <form
       onSubmit={handleSubmit}
-      className="relative z-10 w-full max-w-xl game-clay-card rounded-3xl overflow-hidden mx-4 animate-modal-pop"
+      className="relative z-10 w-full max-w-[660px] mx-3 sm:mx-4 animate-modal-pop select-none"
     >
-      {/* Carved Wood Header */}
-      <div className="game-modal-header px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 border border-[#C99846]/55 text-[#FFF8EB] transition cursor-pointer text-xs font-extrabold"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-          Quay lại
-        </button>
+      {/* Warm Golden-Wood Thick Game Card Frame (Zero Blue Header, Crisp over 3D Board) */}
+      <div className="rounded-[30px] p-[6px] bg-gradient-to-b from-[#FCE69B] via-[#D8A24A] to-[#A46F23] shadow-[0_24px_52px_rgba(24,14,4,0.48),0_6px_0_#6B4214]">
+        <div className="rounded-[24px] bg-gradient-to-b from-[#FFFDF7] via-[#FCF4E3] to-[#F5E8CE] border-2 border-[#E6D2AC] px-4 py-4 sm:px-6 sm:py-5 space-y-4">
+          {/* Clean Top Header Row: Back Button | Dead-Center Carved Title */}
+          <div className="flex items-center justify-between gap-2 pb-3 border-b-2 border-[#EAD9BA]">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Quay lại chọn bản đồ"
+              className="w-11 h-11 rounded-2xl border-2 border-[#B37E3E] bg-gradient-to-b from-[#FFFDF7] to-[#EED9B5] text-[#6B3E14] shadow-[0_3px_0_#9A6930,inset_0_1.5px_0_rgba(255,255,255,0.9)] hover:brightness-105 active:translate-y-0.5 flex items-center justify-center transition cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5 stroke-[2.8]" aria-hidden="true" />
+            </button>
 
-        <span className="font-num px-3 py-1 rounded-full bg-amber-400 border-2 border-[#FFF8EB] text-[#3B1D06] font-display text-xs font-black shadow-sm">
-          {mapId === 'vn' ? 'Việt Nam · 32 Ô' : 'Thế Giới · 32 Ô'}
-        </span>
-      </div>
-
-      <div className="p-4 sm:p-6 space-y-4">
-        {/* Hero Character Showcase + Live Squad Lineup */}
-        <div className="rounded-2xl bg-gradient-to-b from-[#FFFDF8] to-[#F3E5CE] border-2 border-[#DFC59B] p-3.5 shadow-inner flex flex-col sm:flex-row items-center gap-3.5">
-          {/* Framed Hero Chibi Medallion */}
-          <div className="relative shrink-0">
-            <div
-              className="w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center shadow-lg border-[3px] bg-[#FFFDF7]"
+            <h2
+              className="flex-1 font-display font-black text-xl sm:text-[26px] tracking-tight text-center leading-none"
               style={{
-                borderColor: playerColor,
-                boxShadow: `0 6px 16px ${playerColor}44`,
+                color: '#F5B027',
+                WebkitTextStroke: '1.5px #5C2C0C',
+                textShadow: '0 2.5px 0 #5C2C0C',
               }}
             >
-              <ChibiAvatarSVG
-                icon={playerIcon}
-                color={playerColor}
-                className="w-14 h-14"
-              />
-            </div>
-            <span
-              className="font-num absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black text-white border-2 border-[#FFF8EB] shadow"
-              style={{ backgroundColor: playerColor }}
-            >
-              1
-            </span>
+              CHỌN ĐỘI HÌNH
+            </h2>
+
+            <div className="w-11 shrink-0" aria-hidden="true" />
           </div>
 
-          <div className="w-full flex-1 space-y-2">
-            <div className="flex items-center gap-2">
-              <label htmlFor="player-name-input" className="sr-only">
-                Tên nhân vật
+          {/* 4-Seat Horizontal Game Lobby Strip (Seat 1 = You, Seats 2-4 = Bots / Empty) */}
+          <div className="grid grid-cols-4 gap-2 sm:gap-3.5 pt-2">
+            {/* Seat 1: Human Player (Golden Highlighted Frame + "BẠN" Ribbon) */}
+            <div className="relative rounded-2xl p-[3px] bg-gradient-to-b from-[#FEF08A] via-[#F5B024] to-[#C2780E] shadow-[0_8px_18px_rgba(180,83,9,0.32),0_3px_0_#78350F]">
+              <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-10 px-2.5 py-[1px] rounded-full bg-gradient-to-b from-[#FEF08A] to-[#F59E0B] border border-[#78350F] text-[#451A03] font-display font-black text-[9px] sm:text-[10px] tracking-wider uppercase shadow">
+                BẠN
+              </span>
+
+              <div className="rounded-[13px] bg-gradient-to-b from-[#FFFDF7] to-[#FCECC5] p-1.5 sm:p-2 flex flex-col items-center gap-1.5">
+                <div
+                  className="w-full aspect-square rounded-xl overflow-hidden border-2 shadow-inner"
+                  style={{ borderColor: playerColor }}
+                >
+                  <ChibiAvatarSVG
+                    icon={playerIcon}
+                    color={playerColor}
+                    className="w-full h-full"
+                  />
+                </div>
+                <span className="font-display font-black text-[11px] sm:text-sm text-[#3B1D06] truncate w-full text-center">
+                  {playerName.trim() || 'Bạn'}
+                </span>
+              </div>
+            </div>
+
+            {/* Seats 2-4: Bot Seats (Active vs Softly Dimmed Empty) */}
+            {botSeats.map((seat) => (
+              <div
+                key={seat.seatNumber}
+                className={`relative rounded-2xl p-[3px] transition-all duration-200 ${
+                  seat.active
+                    ? 'bg-gradient-to-b from-[#D2A36B] via-[#A9753E] to-[#7D5023] shadow-[0_6px_14px_rgba(59,36,16,0.22),0_3px_0_#593716]'
+                    : 'bg-[#DFCEB2]/75 opacity-45'
+                }`}
+              >
+                <div className="rounded-[13px] bg-gradient-to-b from-[#FFFDF7] to-[#F4E7CF] p-1.5 sm:p-2 flex flex-col items-center gap-1.5 h-full">
+                  <div
+                    className={`w-full aspect-square rounded-xl overflow-hidden border-2 flex items-center justify-center ${
+                      seat.active
+                        ? 'shadow-inner'
+                        : 'border-dashed border-[#C7B293] bg-[#EFE3CC]/70'
+                    }`}
+                    style={seat.active ? { borderColor: seat.color } : undefined}
+                  >
+                    {seat.active ? (
+                      <ChibiAvatarSVG
+                        icon={seat.icon}
+                        color={seat.color}
+                        className="w-full h-full"
+                      />
+                    ) : (
+                      <User
+                        className="w-7 h-7 sm:w-9 sm:h-9 text-[#B49B78]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </div>
+                  <span
+                    className={`font-display font-black text-[11px] sm:text-sm truncate w-full text-center ${
+                      seat.active ? 'text-[#3B2614]' : 'text-[#967E60]'
+                    }`}
+                  >
+                    {seat.active ? seat.name : 'Trống'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Player Name Pill + 5 Distinct Color Orbs */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-0.5">
+            <div className="flex-1 flex items-center gap-2 h-11 px-3.5 rounded-full bg-[#EFE3CC] border-2 border-[#D4B98C] focus-within:border-amber-500 transition shadow-inner">
+              <label
+                htmlFor="player-name-input"
+                className="text-xs font-extrabold text-[#6F5338] shrink-0"
+              >
+                Tên:
               </label>
               <input
                 id="player-name-input"
@@ -144,46 +220,16 @@ export const SetupView: React.FC<SetupViewProps> = ({
                 value={playerName}
                 onChange={(e) => setPlayerName(e.target.value)}
                 placeholder="Tên của bạn"
-                className="w-full h-11 px-3.5 rounded-xl bg-[#FFFDF7] border-2 border-[#D4B078] text-[#2B1D16] font-display font-black text-sm focus:border-amber-500 transition"
+                className="w-full bg-transparent text-[#2B1D16] font-display font-black text-sm focus:outline-none"
+              />
+              <Pencil
+                className="w-3.5 h-3.5 text-[#8C6D4F] shrink-0"
+                aria-hidden="true"
               />
             </div>
 
-            {/* Live Table Lineup Strip (You + 1..3 Bots) */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold text-[#6F5643] inline-flex items-center gap-1">
-                <Bot className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
-                Đội hình ({botCount + 1})
-              </span>
-              <div className="flex items-center gap-1.5">
-                {botPreviews.map((bot, idx) => (
-                  <div
-                    key={bot.name}
-                    title={bot.name}
-                    className="relative w-8 h-8 rounded-lg overflow-hidden border-2 bg-[#FFFDF7] shadow-sm"
-                    style={{ borderColor: bot.color }}
-                  >
-                    <ChibiAvatarSVG
-                      icon={bot.icon}
-                      color={bot.color}
-                      className="w-7 h-7"
-                    />
-                    <span className="font-num absolute bottom-0 right-0 px-0.5 text-[8px] font-black bg-black/65 text-white rounded-tl">
-                      {idx + 2}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Color Swatches + Bot Count */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
-          <div className="sm:col-span-7">
-            <span className="block text-xs font-extrabold text-[#5C4332] mb-2">
-              Màu nhân vật
-            </span>
-            <div className="flex items-center gap-2 flex-nowrap">
+            {/* 5 Distinct Glossy Color Swatches */}
+            <div className="flex items-center justify-center gap-2.5 shrink-0">
               {PLAYER_COLOR_OPTIONS.map((c) => {
                 const selected = playerColor === c.hex;
                 return (
@@ -193,10 +239,10 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     aria-label={`Chọn màu ${c.label}`}
                     aria-pressed={selected}
                     onClick={() => setPlayerColor(c.hex)}
-                    className={`w-10 h-10 shrink-0 rounded-full border-[2.5px] border-white shadow-md transition cursor-pointer ${
+                    className={`w-9 h-9 rounded-full border-[2.5px] border-white shadow-[0_3px_8px_rgba(43,29,22,0.28)] transition cursor-pointer ${
                       selected
-                        ? 'ring-2 ring-[#2B1D16] ring-offset-2 ring-offset-[#FFF8EB] scale-110'
-                        : 'opacity-80 hover:opacity-100 hover:scale-105'
+                        ? 'ring-[3px] ring-[#9A5B14] ring-offset-2 ring-offset-[#FCF4E3] scale-110'
+                        : 'opacity-85 hover:opacity-100 hover:scale-105'
                     }`}
                     style={{ backgroundColor: c.hex }}
                   />
@@ -205,96 +251,139 @@ export const SetupView: React.FC<SetupViewProps> = ({
             </div>
           </div>
 
-          <div className="sm:col-span-5">
-            <span className="block text-xs font-extrabold text-[#5C4332] mb-2">
-              Số Bot
+          {/* Direct 8 Chibi Character Carousel (4 visible + < / > page buttons) */}
+          <div className="rounded-2xl bg-[#EFE3CC]/90 border-2 border-[#DFC9A4] p-2 flex items-center gap-1.5 sm:gap-2">
+            <span className="text-xs font-extrabold text-[#5C4332] pl-1.5 sm:pl-2 w-[58px] sm:w-[68px] shrink-0">
+              Nhân vật
             </span>
-            <div className="grid grid-cols-3 gap-2">
-              {([1, 2, 3] as const).map((cnt) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  aria-pressed={botCount === cnt}
-                  onClick={() => setBotCount(cnt)}
-                  className={`font-num min-h-[44px] rounded-xl font-black text-sm border-2 transition cursor-pointer ${
-                    botCount === cnt
-                      ? 'bg-amber-400 text-[#3B1D06] border-amber-600 shadow-sm'
-                      : 'bg-[#FFFDF7] text-[#5C4332] border-[#E2CCA8] hover:border-amber-400'
-                  }`}
-                >
-                  {cnt}
-                </button>
-              ))}
+
+            <button
+              type="button"
+              aria-label="Nhóm nhân vật trước"
+              onClick={() =>
+                setChibiPage((p) => (p - 1 + totalChibiPages) % totalChibiPages)
+              }
+              className="w-8 h-9 rounded-xl border-2 border-[#C8AA7D] bg-gradient-to-b from-[#FFFDF7] to-[#EDD9B6] text-[#5C3A16] hover:border-amber-500 active:translate-y-0.5 flex items-center justify-center shrink-0 transition cursor-pointer shadow-sm"
+            >
+              <ChevronLeft className="w-4 h-4 stroke-[2.8]" aria-hidden="true" />
+            </button>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-2 flex-1 min-w-0">
+              {visibleChibis.map((iconId) => {
+                const selected = playerIcon === iconId;
+                const title = CHARACTER_CARD_META[iconId].title;
+                return (
+                  <button
+                    key={iconId}
+                    type="button"
+                    aria-label={title}
+                    aria-pressed={selected}
+                    onClick={() => setPlayerIcon(iconId)}
+                    className={`group flex items-center gap-1.5 p-1 pr-1.5 rounded-xl border-2 transition cursor-pointer min-w-0 ${
+                      selected
+                        ? 'bg-gradient-to-b from-[#FEF08A] to-[#F5B024] border-[#B45309] text-[#451A03] shadow-sm scale-[1.02]'
+                        : 'bg-[#FFFDF7] border-[#DCC59E] text-[#5C4332] hover:border-amber-400'
+                    }`}
+                  >
+                    <div className="w-8 h-8 rounded-lg overflow-hidden border border-black/20 shrink-0">
+                      <ChibiAvatarSVG
+                        icon={iconId}
+                        color={playerColor}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <span className="font-display font-black text-[10px] sm:text-[11px] truncate">
+                      {title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Nhóm nhân vật tiếp theo"
+              onClick={() => setChibiPage((p) => (p + 1) % totalChibiPages)}
+              className="w-8 h-9 rounded-xl border-2 border-[#C8AA7D] bg-gradient-to-b from-[#FFFDF7] to-[#EDD9B6] text-[#5C3A16] hover:border-amber-500 active:translate-y-0.5 flex items-center justify-center shrink-0 transition cursor-pointer shadow-sm"
+            >
+              <ChevronRight className="w-4 h-4 stroke-[2.8]" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Compact Tactile Rows: Số Bot (1/2/3) & Độ khó (Dễ/Vừa/Khó) */}
+          <div className="space-y-2.5">
+            <div className="rounded-full bg-[#EFE3CC]/90 border-2 border-[#DFC9A4] p-1.5 flex items-center gap-2.5">
+              <span className="text-xs font-extrabold text-[#5C4332] pl-3 w-[70px] sm:w-[80px] shrink-0">
+                Số Bot
+              </span>
+              <div className="grid grid-cols-3 gap-2 flex-1">
+                {([1, 2, 3] as const).map((cnt) => {
+                  const active = botCount === cnt;
+                  return (
+                    <button
+                      key={cnt}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setBotCount(cnt)}
+                      className={`font-num min-h-[38px] rounded-full font-black text-sm border-2 transition cursor-pointer ${
+                        active
+                          ? 'bg-gradient-to-b from-[#FFE066] via-[#F7AC18] to-[#D97706] text-white border-[#9A4E08] shadow-[0_2px_0_#78350F,inset_0_1.5px_0_rgba(255,255,255,0.65)]'
+                          : 'bg-[#FFFDF7] text-[#4A321F] border-[#D8C19A] hover:border-amber-400'
+                      }`}
+                    >
+                      {cnt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-full bg-[#EFE3CC]/90 border-2 border-[#DFC9A4] p-1.5 flex items-center gap-2.5">
+              <span className="text-xs font-extrabold text-[#5C4332] pl-3 w-[70px] sm:w-[80px] shrink-0">
+                Độ khó
+              </span>
+              <div className="grid grid-cols-3 gap-2 flex-1">
+                {DIFFICULTIES.map((d) => {
+                  const active = botPersonality === d.id;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setBotPersonality(d.id)}
+                      className={`min-h-[38px] rounded-full font-display font-black text-xs sm:text-sm border-2 transition cursor-pointer ${
+                        active
+                          ? 'bg-gradient-to-b from-[#FFE066] via-[#F7AC18] to-[#D97706] text-white border-[#9A4E08] shadow-[0_2px_0_#78350F,inset_0_1.5px_0_rgba(255,255,255,0.65)]'
+                          : 'bg-[#FFFDF7] text-[#4A321F] border-[#D8C19A] hover:border-amber-400'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Hero Tactile 3D "VÀO BÀN" CTA */}
+          <div className="pt-1 flex justify-center">
+            <div className="p-[4px] rounded-full bg-gradient-to-b from-[#FEF08A] to-[#D49D42] shadow-[0_10px_22px_rgba(20,83,45,0.34),0_4px_0_#14532D] w-full sm:w-auto">
+              <button
+                type="submit"
+                className="group relative w-full sm:min-w-[244px] min-h-[54px] px-8 py-3 rounded-full border-t-2 border-t-[#D1FAE5]/90 border-b-[5px] border-b-[#14532D] bg-gradient-to-b from-[#4ADE80] via-[#22C55E] to-[#15803D] text-white font-display font-black text-xl tracking-wide flex items-center justify-center gap-2 shadow-[inset_0_2px_0_rgba(255,255,255,0.65)] transition-all duration-100 hover:brightness-105 hover:-translate-y-0.5 active:translate-y-1 active:border-b-[2px] cursor-pointer overflow-hidden"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-4 top-1.5 h-3 rounded-full bg-gradient-to-b from-white/50 to-white/0"
+                />
+                <Sparkles className="relative z-10 w-5 h-5 text-amber-200" aria-hidden="true" />
+                <span className="relative z-10 drop-shadow-[0_2px_0_rgba(16,66,32,0.85)]">
+                  VÀO BÀN
+                </span>
+              </button>
             </div>
           </div>
         </div>
-
-        {/* Touch-Friendly Character Icon Grid (>= 44px on mobile) */}
-        <div>
-          <span className="block text-xs font-extrabold text-[#5C4332] mb-2">
-            Kiểu Chibi
-          </span>
-          <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
-            {TOKEN_ICON_OPTIONS.map((opt) => {
-              const selected = playerIcon === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-label={opt.label}
-                  aria-pressed={selected}
-                  onClick={() => setPlayerIcon(opt.id)}
-                  className={`min-h-[44px] rounded-xl flex items-center justify-center border-2 transition cursor-pointer ${
-                    selected
-                      ? 'bg-amber-400 border-amber-600 text-[#3B1D06] shadow-sm scale-[1.03]'
-                      : 'bg-[#FFFDF7] border-[#E2CCA8] text-[#6F5643] hover:text-[#2B1D16] hover:border-amber-400'
-                  }`}
-                >
-                  <TokenIcon icon={opt.id} className="w-5 h-5" />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Bot Difficulty: Dễ / Vừa / Khó */}
-        <div>
-          <span className="block text-xs font-extrabold text-[#5C4332] mb-2">
-            Độ khó Bot
-          </span>
-          <div className="grid grid-cols-3 gap-2">
-            {DIFFICULTIES.map((d) => {
-              const selected = botPersonality === d.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setBotPersonality(d.id)}
-                  className={`min-h-[46px] py-2 rounded-xl border-2 font-display font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                    selected
-                      ? 'bg-amber-400 border-amber-600 text-[#3B1D06] shadow-sm'
-                      : 'bg-[#FFFDF7] border-[#E2CCA8] text-[#5C4332] hover:border-amber-400'
-                  }`}
-                >
-                  <span className={selected ? 'text-[#3B1D06]' : d.accent}>
-                    {d.icon}
-                  </span>
-                  {d.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Tactile VÀO BÀN CTA */}
-        <button
-          type="submit"
-          className="game-btn-emerald w-full min-h-[54px] py-3.5 rounded-2xl font-display font-black text-base tracking-wider flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Play className="w-5 h-5 fill-white" aria-hidden="true" />
-          VÀO BÀN
-        </button>
       </div>
     </form>
   );
